@@ -119,6 +119,10 @@ object ExtraRules {
      * 已勾选就不动（幂等），同屏出现多个也不动，避免误点相册里的图片勾选框。
      */
     private fun matchSendOriginal(nodes: List<Node>, screenW: Int): Hit? {
+        // 只在「发图选择页」出手：同屏必须有那颗「发送」按钮。没有它的页面
+        // （设置项、收藏、表情面板）即使出现同名复选框也不动，避免误勾。
+        val hasSend = nodes.any { it.clickable && it.text.trim() == "发送" }
+        if (!hasSend) return null
         val boxes = nodes.withIndex().filter { (_, n) ->
             n.desc.contains("原图") && n.desc.contains("复选框")
         }

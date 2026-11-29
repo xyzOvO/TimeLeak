@@ -389,6 +389,11 @@ class ExtraRulesTest {
     }
 
     /** 发图选择页那颗「原图」复选框：真机 desc 形如「未选中,原图,复选框」，54×57。 */
+    /** 发图页底部那颗「发送」——是「这页是发图选择页」的结构签名。 */
+    private fun sendBtn() = ExtraRules.Node(
+        "发送", "", "com.tencent.mm:id/send_btn", 875, 2281, 1037, 2367, true,
+    )
+
     private fun pickerBox(
         desc: String,
         left: Int = 461,
@@ -402,6 +407,7 @@ class ExtraRulesTest {
         val nodes = listOf(
             pickerBox("未选中,原图,复选框"),
             node("原图", 526, 2293, 618, 2306, id = "com.tencent.mm:id/km9"),
+            sendBtn(),
         )
         val hit = ExtraRules.match(
             ExtraRules.WECHAT_PKG, nodes, screenW, screenH,
@@ -443,7 +449,7 @@ class ExtraRulesTest {
             526, 2293, 618, 2355, true,
         )
         val hit = ExtraRules.match(
-            ExtraRules.WECHAT_PKG, listOf(icon, label), screenW, screenH,
+            ExtraRules.WECHAT_PKG, listOf(icon, label, sendBtn()), screenW, screenH,
             ExtraRules.Flags(wechatSendOriginal = true),
         )
         assertTrue(hit != null)
@@ -451,8 +457,24 @@ class ExtraRulesTest {
     }
 
     @Test
+    fun sendOriginalNeedsSendButton() {
+        // 没有「发送」按钮就不是发图选择页：设置项、收藏、表情面板里同名复选框一律不动。
+        val nodes = listOf(pickerBox("未选中,原图,复选框"))
+        assertNull(
+            ExtraRules.match(
+                ExtraRules.WECHAT_PKG, nodes, screenW, screenH,
+                ExtraRules.Flags(wechatSendOriginal = true),
+            )
+        )
+    }
+
+    @Test
     fun sendOriginalRejectsTwoBoxes() {
-        val nodes = listOf(pickerBox("未选中,原图,复选框"), pickerBox("未选中,原图,复选框", 700, 2249, 754, 2306))
+        val nodes = listOf(
+            pickerBox("未选中,原图,复选框"),
+            pickerBox("未选中,原图,复选框", 700, 2249, 754, 2306),
+            sendBtn(),
+        )
         assertNull(
             ExtraRules.match(
                 ExtraRules.WECHAT_PKG, nodes, screenW, screenH,

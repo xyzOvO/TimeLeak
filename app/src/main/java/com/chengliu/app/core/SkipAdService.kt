@@ -197,6 +197,13 @@ class SkipAdService : AccessibilityService() {
     private var extraTeen = false
     private var extraWechat = false
     private var extraSendOriginal = false
+
+    /** 上次替用户勾「原图」的时刻。
+     *
+     *  用户可能是**故意**取消勾选（想省流量、想发压缩图）。勾过一次之后
+     *  [SEND_ORIGINAL_GAP_MS] 内不再勾回，免得跟用户较劲；用时间窗而不是布尔量，
+     *  是因为微信点一下复选框就会发窗口状态事件，布尔标记会被反复复位。 */
+    private var lastSendOriginalAt = 0L
     @Volatile
     private var extraInstall = false
     /** 安装拦截测试模式：只放开安装拦截的 2 次上限，300ms 冷却与 600ms 扫描节流仍在。 */
@@ -1364,17 +1371,31 @@ class SkipAdService : AccessibilityService() {
                 it.clickable,
             )
         }
+        // 三项都只在微信里存在，且各有一道页面约束：原图在图片预览页、
+        // 「发送原图」在发图选择页（同屏有发送按钮）。别的应用、别的页面一律不碰。
+        val inWeChat = realPkg == ExtraRules.WECHAT_PKG
+        val act = curAct ?: ""
+        val sendOriginalQuiet = now - lastSendOriginalAt < SEND_ORIGINAL_GAP_MS
+        val onGallery = inWeChat && act.contains("ImageGalleryUI")
+        val onPicker = inWeChat && (
+            act.contains("AlbumPreviewUI") ||
+                nodes.any { it.desc.contains("原图") && it.desc.contains("复选框") }
+            )
         val hit = ExtraRules.match(
             realPkg, nodes, screen.width(), screen.height(),
             ExtraRules.Flags(
                 teenPopup = extraTeen,
-                wechatOriginal = extraWechat,
-                wechatSendOriginal = extraSendOriginal,
+                wechatOriginal = extraWechat && onGallery,
+                wechatSendOriginal = extraSendOriginal && onPicker && !sendOriginalQuiet,
             ),
         )
         if (hit != null) {
             val ref = refs.getOrNull(hit.index) ?: return false
-            return extraClick(ref, now, hit)
+            val done = extraClick(ref, now, hit)
+            if (done && hit.kind == ExtraRules.Kind.WECHAT_SEND_ORIGINAL) {
+                lastSendOriginalAt = now
+            }
+            return done
         }
         // 文字轮没命中：有的版本把「查看原图」画在自绘视图里，树里一个字都读不到
         // （真机实测整页 25 个节点，只有底部四个按钮的 desc）。这种情况退到坐标兜底，
@@ -2533,6 +2554,9 @@ class SkipAdService : AccessibilityService() {
 
     /** 发图选择页几乎没有内容事件，附加动作得自己补扫两拍。 */
     const val EXTRA_RESCAN_MS = 300L
+
+    /** 替用户勾过「原图」之后的安静期：这段时间里他手动取消，我们不勾回去。 */
+    const val SEND_ORIGINAL_GAP_MS = 10_000L
 
         /** 遍历深度 / 候选数 / 访问总数上限。 */
         const val MAX_DEPTH = 12
