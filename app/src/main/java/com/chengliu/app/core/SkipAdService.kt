@@ -258,6 +258,14 @@ class SkipAdService : AccessibilityService() {
     private var launcherRetryPkg: String? = null
     private var launcherRetryAt = 0L
     private var launcherRetryCount = 0
+    // 预览页专用补扫：按钮只亮两三秒，必须第一时间扫，不能等内容变化事件。
+    private val galleryRescan = object : Runnable {
+        override fun run() {
+            val p = curPkg ?: return
+            scan(p, curAct, force = true)
+        }
+    }
+
     private val launcherRetry = object : Runnable {
         override fun run() {
             val p = launcherRetryPkg ?: return
@@ -500,6 +508,13 @@ class SkipAdService : AccessibilityService() {
         handler.removeCallbacks(launcherRetry)
         launcherRetryPkg = null
         launcherRetryCount = 0
+        // 图片预览页上的「查看原图」只存在两三秒（真机实测），那一瞬间才有可点的文字节点。
+        // 常规扫描由内容变化事件驱动，往往等按钮消失才跑到，所以切到预览页时补两拍强制扫描。
+        if (act.contains("ImageGalleryUI")) {
+            handler.removeCallbacks(galleryRescan)
+            handler.postDelayed(galleryRescan, GALLERY_RESCAN_MS)
+            handler.postDelayed(galleryRescan, GALLERY_RESCAN_MS * 5)
+        }
         val from = curPkg
         val fromOther = from == null || from != pkg
         if (from != null && from != pkg) {
@@ -2018,7 +2033,9 @@ class SkipAdService : AccessibilityService() {
         }
         val t = node.text?.toString()?.trim().orEmpty()
         if (t.replace(NUM, "") != ref.text.replace(NUM, "")) return Verify("控件文字变了", driftPx, false)
-        if (!installMode && !SkipEngine.isSafeTarget(t, node.contentDescription?.toString().orEmpty())) {
+        // 附加动作的候选是规则直接认出来的（例如「查看原图」），不走广告那套 CTA 词表——
+        // 词表里有「查看」，会把「查看原图 (4M)」误判成业务按钮。
+        if (!installMode && !extraMode && !SkipEngine.isSafeTarget(t, node.contentDescription?.toString().orEmpty())) {
             return Verify("控件不再像跳过按钮", driftPx, false)
         }
         // 窗口归属再确认：用户可能已经从开屏页点进主页，这时按旧坐标点就是误触。
@@ -2513,6 +2530,8 @@ class SkipAdService : AccessibilityService() {
 
         /** 用户刚触摸过就让一让：450ms 之后补扫，而不是把这一轮丢掉。 */
         const val EXTRA_BUSY_MS = 450L
+        // 预览页打开后立刻补扫一次，再补一次兜住「按钮晚一点才画出来」。
+        const val GALLERY_RESCAN_MS = 120L
 
         /** 附加动作提示（如「已查看原图」）的最小间隔，避免连点刷屏。 */
         const val EXTRA_TOAST_GAP_MS = 1500L
