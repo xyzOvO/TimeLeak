@@ -214,6 +214,7 @@ class SkipAdService : AccessibilityService() {
     // 点第三下就再也不点了，而且只有从外部重新进入该应用才会清零。
     private var lastExtraClickAt = 0L
     private var extraWindowClicks = 0
+    private var lastExtraToastAt = 0L
     /** 同一个附加目标（key）两次点击的最小间隔，取代原来的 clickCounts 次数上限。 */
     private val extraSameAt = HashMap<String, Long>()
 
@@ -1321,13 +1322,26 @@ class SkipAdService : AccessibilityService() {
         val hit = ExtraRules.match(
             realPkg, nodes, screen.width(), screen.height(),
             ExtraRules.Flags(teenPopup = extraTeen, wechatOriginal = extraWechat),
-        ) ?: run {
-            // 排障用：能一眼看出是「没扫到候选」还是「文案/尺寸没对上」。
-            android.util.Log.d("SkipAd", "附加动作未命中: 节点=${refs.size} 策略=${currentPolicy.mode}")
-            return false
+        )
+        if (hit != null) {
+            val ref = refs.getOrNull(hit.index) ?: return false
+            return extraClick(ref, now, hit)
         }
-        val ref = refs.getOrNull(hit.index) ?: return false
-        return extraClick(ref, now, hit)
+        // 文字轮没命中：有的版本把「查看原图」画在自绘视图里，树里一个字都读不到
+        // （真机实测整页 25 个节点，只有底部四个按钮的 desc）。这种情况退到坐标兜底，
+        // 但只在「预览页结构完全对上」时才出手，见 ExtraRules.wechatGalleryTap。
+        if (extraWechat && realPkg == ExtraRules.WECHAT_PKG &&
+            curAct?.contains("ImageGalleryUI") == true
+        ) {
+            val p = ExtraRules.wechatGalleryTap(nodes, screen.width(), screen.height())
+            if (p != null) return extraTapOriginal(p, now)
+        }
+        // 排障用：能一眼看出是「没扫到候选」还是「文案/尺寸没对上」。
+        android.util.Log.d(
+            "SkipAd",
+            "附加动作未命中: 节点=${refs.size} 策略=${currentPolicy.mode} 活动=${curAct ?: "?"}",
+        )
+        return false
     }
 
     /**
@@ -1369,6 +1383,54 @@ class SkipAdService : AccessibilityService() {
             ref, now, hit, INSTALL_CLICK_GAP_MS,
             expectPkg = pkg, installMode = true,
         )
+    }
+
+    /**
+     * 附加动作的坐标兜底：预览页读不到按钮文字时，点左下角那块固定区域。
+     *
+     * 只走手势、不碰节点（树里根本没有那个按钮）。去重键用坐标合成，冷却、
+     * 每窗口配额与文字轮共用同一套字段，所以同一张图不会被连点两次。
+     */
+    private fun extraTapOriginal(p: ExtraRules.Point, now: Long): Boolean {
+        val key = "extra:orig|tap|" + p.x + "," + p.y
+        val sinceSame = now - (extraSameAt[key] ?: 0L)
+        if (sinceSame < EXTRA_SAME_GAP_MS) {
+            android.util.Log.i("SkipAd", "查看原图兜底未执行: 同位置 ${sinceSame}ms 前刚点过")
+            return false
+        }
+        if (now - lastExtraClickAt < EXTRA_CLICK_GAP_MS) {
+            android.util.Log.i("SkipAd", "查看原图兜底未执行: 冷却中")
+            return false
+        }
+        if (extraWindowClicks >= EXTRA_MAX_PER_WINDOW) {
+            android.util.Log.i("SkipAd", "查看原图兜底未执行: 本窗口配额已用完")
+            return false
+        }
+        val path = Path()
+        path.moveTo(p.x.toFloat(), p.y.toFloat())
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 40))
+            .build()
+        if (!dispatchGesture(gesture, null, null)) {
+            android.util.Log.i("SkipAd", "查看原图兜底未执行: 手势没派发出去 ${p.x},${p.y}")
+            return false
+        }
+        extraSameAt[key] = now
+        extraWindowClicks++
+        lastExtraClickAt = now
+        android.util.Log.i("SkipAd", "查看原图兜底: 按结构点了 ${p.x},${p.y}")
+        showExtraToast("已查看原图", now)
+        return true
+    }
+
+    /** 附加动作的轻提示。与广告跳过提示分开节流：两者文案与触发场景都不一样。 */
+    private fun showExtraToast(text: String, now: Long) {
+        if (observe) return
+        if (now - lastExtraToastAt < EXTRA_TOAST_GAP_MS) return
+        lastExtraToastAt = now
+        handler.post {
+            runCatching { Toast.makeText(this, text, Toast.LENGTH_SHORT).show() }
+        }
     }
 
     /** 附加动作的唯一执行出口：二次验证 -> 控件点击 -> 可选手势兜底 -> 统一记账。 */
@@ -2451,6 +2513,9 @@ class SkipAdService : AccessibilityService() {
 
         /** 用户刚触摸过就让一让：450ms 之后补扫，而不是把这一轮丢掉。 */
         const val EXTRA_BUSY_MS = 450L
+
+        /** 附加动作提示（如「已查看原图」）的最小间隔，避免连点刷屏。 */
+        const val EXTRA_TOAST_GAP_MS = 1500L
 
         /** 每个窗口最多替用户点几次附加动作，防跑飞。 */
         const val EXTRA_MAX_PER_WINDOW = 3

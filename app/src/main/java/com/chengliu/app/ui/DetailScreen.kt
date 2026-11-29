@@ -2919,7 +2919,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
             ) { teenPopup = it; prefs.teenPopup = it }
             ToggleLine(
                 "微信自动查看原图",
-                "只在微信图片预览页识别「查看原图」；会消耗流量，按需开启",
+                "只在微信图片预览页识别「查看原图」；按钮不在无障碍树里的版本，会按预览页结构在左下角兜底点一次并提示「已查看原图」。会消耗流量，按需开启",
                 wechatOriginal,
             ) { wechatOriginal = it; prefs.wechatOriginal = it }
             ToggleLine(

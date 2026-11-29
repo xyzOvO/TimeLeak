@@ -121,6 +121,59 @@ object ExtraRules {
         return Hit(Kind.TEEN_POPUP, i, n.text.ifEmpty { n.desc })
     }
 
+    /** 屏幕坐标点（px）。 */
+    data class Point(val x: Int, val y: Int)
+
+    /**
+     * 图片预览页的坐标兜底。
+     *
+     * 有的版本把「查看原图」画在自绘视图里，无障碍树里连 text / desc / id 都没有
+     * （真机实测：整页 25 个节点，只有底部四个按钮的 desc），文字匹配永远命中不了。
+     * 这时只认结构、不认文字，三条同时满足才出手：
+     *   ① 树里有一块铺满屏幕的可点容器（预览层的 ViewGroup）；
+     *   ② 底部那一排至少 3 个可点小方块（搜一搜 / 下载 / 图片与视频 / 更多信息）；
+     *   ③ 树里没有「查看原图」四个字，也没有可点控件压住目标点；
+     *      ——有文字就交给文字轮，有别的按钮压着说明布局变了，宁可不点。
+     *
+     * 返回左下角「查看原图」所在位置；任何一条不满足都返回 null。
+     */
+    fun wechatGalleryTap(nodes: List<Node>, screenW: Int, screenH: Int): Point? {
+        if (nodes.isEmpty() || screenW <= 0 || screenH <= 0) return null
+        val fullW = screenW * 0.95f
+        val fullH = screenH * 0.95f
+        val barTop = screenH * 0.94f
+        val barMaxH = (screenH * 0.08f).toInt().coerceAtLeast(1)
+        var fullClickable = false
+        var bottomButtons = 0
+        for (n in nodes) {
+            if (n.text.contains("查看原图") || n.desc.contains("查看原图")) return null
+            if (n.clickable && n.width >= fullW && n.height >= fullH) fullClickable = true
+            if (n.clickable && n.height in 1..barMaxH && n.bottom >= barTop) bottomButtons++
+        }
+        if (!fullClickable || bottomButtons < 3) return null
+        // 盲点之前先确认「左下角真的有一个不带文字的小可点控件」——那才是被画在自绘视图里的
+        // 按钮本体：文字读不到，控件还在。没有它就不点：图片本来就是原图、或者布局变了的版本，
+        // 一律不出手（真机实测：没有这条守卫时，原图上也会点一下并弹「已查看原图」，提示会说谎）。
+        var pill: Node? = null
+        for (n in nodes) {
+            if (!n.clickable) continue
+            if (n.width >= fullW && n.height >= fullH) continue
+            if (n.text.isNotEmpty() || n.desc.isNotEmpty()) continue
+            if (n.height !in 1..barMaxH) continue
+            val cx = (n.left + n.right) / 2
+            val cy = (n.top + n.bottom) / 2
+            if (cx >= screenW * 0.45f || cy <= screenH * 0.88f) continue
+            pill = n
+            break
+        }
+        val target = pill ?: return null
+        val x = (screenW * 0.11f).toInt()
+        val y = (screenH * 0.965f).toInt()
+        if (x in target.left..target.right && y in target.top..target.bottom) return Point(x, y)
+        // 常量点没落在按钮上（不同机型、字号会偏），退回按钮自己的中心。
+        return Point((target.left + target.right) / 2, (target.top + target.bottom) / 2)
+    }
+
     private fun matchOriginal(nodes: List<Node>, screenW: Int): Hit? {
         val cands = ArrayList<Pair<Int, Node>>(3)
         for ((i, n) in nodes.withIndex()) {

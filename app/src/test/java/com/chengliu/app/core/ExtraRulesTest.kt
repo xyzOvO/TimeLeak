@@ -308,4 +308,83 @@ class ExtraRulesTest {
         assertNull(install(listOf(confirmBtn(), cancelBtn()), w = 0))
         assertNull(install(emptyList()))
     }
+
+    /** 预览层：铺满屏幕的可点容器 + 底部四个可点小方块，形态取自真机 dump。 */
+    private fun gallery(
+        fullClickable: Boolean = true,
+        bottomCount: Int = 4,
+        pill: Boolean = true,
+        extra: List<ExtraRules.Node> = emptyList(),
+    ): List<ExtraRules.Node> {
+        val out = ArrayList<ExtraRules.Node>()
+        out.add(node("", left = 0, top = 0, right = screenW, bottom = screenH - 70, clickable = fullClickable))
+        repeat(bottomCount) { i ->
+            val left = 560 + i * 120
+            out.add(node("", left = left, top = screenH - 100, right = left + 60, bottom = screenH - 70, clickable = true))
+        }
+        if (pill) {
+            // 左下角那颗不带文字的小胶囊：真机上它就是「查看原图 (4M)」，只是文字不在树里。
+            out.add(
+                node(
+                    "", left = 50, top = screenH - 120, right = 370, bottom = screenH - 50,
+                    clickable = true,
+                ),
+            )
+        }
+        out.addAll(extra)
+        return out
+    }
+
+    @Test
+    fun wechatGalleryTapFindsLeftCorner() {
+        val p = ExtraRules.wechatGalleryTap(gallery(), screenW, screenH)
+        assertTrue(p != null)
+        // 常量点落在胶囊里，就按常量点走。
+        assertEquals((screenW * 0.11f).toInt(), p!!.x)
+        assertEquals((screenH * 0.965f).toInt(), p.y)
+    }
+
+    @Test
+    fun wechatGalleryTapFallsBackToPillCentreWhenRatioMisses() {
+        // 胶囊很小、常量点落在它外面时，退回胶囊中心，而不是硬按常量点。
+        val tiny = node(
+            "", left = 40, top = screenH - 90, right = 100, bottom = screenH - 40,
+            clickable = true,
+        )
+        val p = ExtraRules.wechatGalleryTap(gallery(pill = false, extra = listOf(tiny)), screenW, screenH)
+        assertTrue(p != null)
+        assertEquals(70, p!!.x)
+        assertEquals(screenH - 65, p.y)
+    }
+
+    @Test
+    fun wechatGalleryTapNeedsPillNode() {
+        // 左下角没有那颗不带文字的可点控件 —— 说明这张图本来就没有「查看原图」，
+        // 或布局变了；这时一点都不能点，也不能弹提示。
+        assertNull(ExtraRules.wechatGalleryTap(gallery(pill = false), screenW, screenH))
+    }
+
+    @Test
+    fun wechatGalleryTapYieldsToTextRound() {
+        // 树里有「查看原图」文字，就交给文字轮，别再盲点一次。
+        val p = ExtraRules.wechatGalleryTap(
+            gallery(extra = listOf(node("查看原图")), ),
+            screenW, screenH,
+        )
+        assertNull(p)
+    }
+
+    @Test
+    fun wechatGalleryTapNeedsFullScreenClickable() {
+        assertNull(ExtraRules.wechatGalleryTap(gallery(fullClickable = false), screenW, screenH))
+        assertNull(ExtraRules.wechatGalleryTap(gallery(bottomCount = 2, pill = false), screenW, screenH))
+        assertNull(ExtraRules.wechatGalleryTap(emptyList(), screenW, screenH))
+    }
+
+    @Test
+    fun wechatGalleryTapIgnoresFullScreenLayerAsPill() {
+        // 铺满屏幕那层容器也是「不带文字的可点控件」，但它不是胶囊，不能当成目标。
+        val p = ExtraRules.wechatGalleryTap(gallery(pill = false), screenW, screenH)
+        assertNull(p)
+    }
 }
