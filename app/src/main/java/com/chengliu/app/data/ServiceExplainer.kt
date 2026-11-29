@@ -34,9 +34,19 @@ object ServiceExplainer {
             "tongji", "collect", "pixel", "event", "measure", "metric", "counter",
             "umeng", "cnzz", "sensors", "growingio",
         ),
+        // P2P 带宽共享排在广告之后、CDN 之前：既带 p2p 又带 ad 的域名先按广告算，
+        // 只带 pcdn / swarm 这类词的才落到带宽共享，避免把广告域名误标成「只是 CDN」。
         ServiceKind.AD to listOf(
             "ad", "ads", "advert", "adservice", "banner", "splash", "promo",
             "promotion", "union", "adx", "ssp", "dsp", "impression", "mobads", "pangolin",
+        ),
+        ServiceKind.PCDN to listOf(
+            "pcdn", "p2p", "swarm", "webtorrent", "seedbox", "dht",
+        ),
+        // CDN 放最后：图片 / 静态资源几乎人人都有，先让更具体的分类拿到命中，
+        // 剩下的才标成「公共 CDN」，避免所有带 img 的域名都只剩一个笼统标签。
+        ServiceKind.CDN to listOf(
+            "cdn", "static", "assets", "img", "image", "pic", "media", "file-cdn",
         ),
     )
 
@@ -45,6 +55,8 @@ object ServiceExplainer {
         ServiceKind.TRACK to "访问统计 / 行为追踪地址",
         ServiceKind.ATTRIB to "安装归因（判断从哪条广告装了 App）地址",
         ServiceKind.TELEMETRY to "设备上报 / 崩溃日志地址",
+        ServiceKind.PCDN to "P2P 带宽共享（用别人的上行带宽分发内容）地址",
+        ServiceKind.CDN to "公共内容分发（图片 / 静态资源）地址",
     )
 
     fun guess(domain: String, rule: String): Guess {
@@ -58,7 +70,9 @@ object ServiceExplainer {
         outer@ for ((k, words) in PATTERNS) {
             for (w in words) {
                 val matched = labels.any { label ->
-                    if (w.length <= 3) label == w else label.contains(w)
+                    // 四个字母以内一律要求整段相等：stat / track 这些词根太短，
+                    // 用 contains 会把 static 认成统计、把 trackpad 认成追踪。
+                    if (w.length <= 4) label == w else label.contains(w)
                 }
                 if (matched) {
                     kind = k

@@ -41,7 +41,8 @@ data class BlockHit(
  * 这里和「查询过的域名不落盘」并不冲突，但确实把域名留在了内存中，
  * 所以做了三条约束，界面上的说明文案必须和这三条一致：
  *   1) 只在内存，进程结束即消失，不写 SharedPreferences、不写文件；
- *   2) 只保留聚合后的服务名与最多 3 个示例域名，不保留完整查询序列；
+ *   2) 只保留聚合后的服务名与每个服务最多 40 个域名（合计上限 3000 个），
+ *      不保留完整的查询序列，也不记时间和顺序；
  *   3) 用户可以一键清空，也可以在「拦截记录」页关掉这项记录。
  *
  * 说明文字全部由本地的手工说明库 / 域名词根推断生成，不联网、不上传。
@@ -49,9 +50,17 @@ data class BlockHit(
 object BlockLog {
 
     /** 最多保留多少个服务条目。超出的按「最久没出现」淘汰。 */
-    const val LIMIT = 60
+    const val LIMIT = 80
 
-    private const val SAMPLE_DOMAINS = 3
+    /** 每个服务最多记多少个域名。只留 3 个示例难以定位「到底连了哪些」，40 个够看清形态。 */
+    const val PER_SERVICE_DOMAINS = 40
+
+    /** 全部服务合计最多记多少个域名，防止某些应用刷出成千上万个随机子域把内存吃满。 */
+    const val DOMAIN_TOTAL_LIMIT = 3000
+
+    /** 列表一次最多渲染多少条；更多的用搜索或分类筛选缩小范围。 */
+    const val MAX_SHOWN = 80
+
     private const val PUBLISH_GAP_MS = 350L
 
     @Volatile
@@ -76,8 +85,20 @@ object BlockLog {
 
     private val lock = Any()
     private val buckets = LinkedHashMap<String, Bucket>()
+
+    /** 当前已记域名总数，和 buckets 里的集合同步维护，避免每次全表重算。 */
+    private var domainTotal = 0
+
+    /** 是否因为上限丢掉过域名。丢过就在界面标出来，不能假装「全量」。 */
+    @Volatile
+    var capped: Boolean = false
+        private set
     private val _hits = kotlinx.coroutines.flow.MutableStateFlow<List<BlockHit>>(emptyList())
     val hits: kotlinx.coroutines.flow.StateFlow<List<BlockHit>> = _hits
+
+    private val _summary = kotlinx.coroutines.flow.MutableStateFlow(BlockDigest.summarize(emptyList()))
+    /** 分类汇总：和 hits 在同一次发布里刷新，页面不用自己再遍历一遍。 */
+    val summary: kotlinx.coroutines.flow.StateFlow<BlockDigest.Summary> = _summary
 
     private var lastPublish = 0L
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -103,8 +124,13 @@ object BlockLog {
             ).also { buckets[key] = it }
             b.count += 1
             b.lastAt = now
-            // 记实际被拦的完整域名，不是命中的父域规则：用户要看的是「刚才谁连了这里」
-            if (b.domains.size < SAMPLE_DOMAINS) b.domains.add(queryName)
+            // 记实际被拦的完整域名，不是命中的父域规则：用户要看的是「刚才谁连了这里」。
+            // 两道闸：单服务上限、全局上限。撞到任何一道都置 capped，界面要如实标出来。
+            if (b.domains.size < PER_SERVICE_DOMAINS && domainTotal < DOMAIN_TOTAL_LIMIT) {
+                if (b.domains.add(queryName)) domainTotal += 1
+            } else {
+                capped = true
+            }
             if (buckets.size > LIMIT) {
                 buckets.entries
                     .minByOrNull { it.value.lastAt }
@@ -126,8 +152,11 @@ object BlockLog {
     fun clear() {
         synchronized(lock) {
             buckets.clear()
+            domainTotal = 0
+            capped = false
             lastPublish = 0
             _hits.value = emptyList()
+            _summary.value = BlockDigest.summarize(emptyList())
         }
     }
 
@@ -145,7 +174,7 @@ object BlockLog {
     }
 
     private fun publishLocked() {
-        _hits.value = buckets.values.map {
+        val list = buckets.values.map {
             val d = describe(it.queryName, it.rule)
             BlockHit(
                 key = it.key,
@@ -162,6 +191,8 @@ object BlockLog {
                 evidence = d.evidence,
             )
         }.sortedByDescending { it.lastAt }
+        _hits.value = list
+        _summary.value = BlockDigest.summarize(list)
     }
 
     private class Desc(

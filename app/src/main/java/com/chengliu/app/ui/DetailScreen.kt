@@ -12,6 +12,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,7 @@ import com.chengliu.app.core.RecentsVisibility
 import com.chengliu.app.core.SkipAdState
 import com.chengliu.app.core.SkipGuardService
 import com.chengliu.app.core.SkipPolicyStore
+import com.chengliu.app.core.BlockDigest
 import com.chengliu.app.core.BlockLog
 import com.chengliu.app.core.SourceInfo
 import com.chengliu.app.core.CapturePlan
@@ -583,14 +585,17 @@ private fun BlockLogPage(
 ) {
     val ui = LocalUi.current
     val hits by BlockLog.hits.collectAsState()
-    val ranked = remember(hits) { hits.sortedByDescending { it.count } }
-    val shown = ranked.take(12)
-    val kindCounts = remember(hits) {
-        ServiceKind.values().mapNotNull { kind ->
-            val n = hits.filter { it.kind == kind }.sumOf { it.count }
-            if (n > 0L) kind to n else null
-        }
+    val summary by BlockLog.summary.collectAsState()
+    var query by remember { mutableStateOf("") }
+    var kindFilter by remember { mutableStateOf<ServiceKind?>(null) }
+    var expandedKey by remember { mutableStateOf("") }
+    // 过滤与排序都走 BlockDigest，页面不自己算一遍，免得和统计口径对不上
+    val ranked = remember(hits, query, kindFilter) {
+        BlockDigest.search(hits, query, kindFilter).sortedByDescending { it.count }
     }
+    val shown = ranked.take(BlockLog.MAX_SHOWN)
+    val kindCounts = summary.byKind
+    val filtering = query.isNotBlank() || kindFilter != null
 
     Card {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -602,9 +607,9 @@ private fun BlockLogPage(
             }
             Spacer(Modifier.weight(1f))
             Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(bottom = 4.dp)) {
-                Text("${hits.size} 个服务", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ui.text)
+                Text("${summary.services} 个服务", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = ui.text)
                 Text(
-                    if (hits.isEmpty()) "等待拦截" else "本次运行",
+                    if (hits.isEmpty()) "等待拦截" else "${summary.domains} 个域名",
                     fontSize = 10.sp,
                     color = ui.sub,
                 )
@@ -679,28 +684,87 @@ private fun BlockLogPage(
         }
     }
 
+    if (hits.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("搜域名、服务名或归属") },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    TextButton(onClick = { query = "" }) { Text("清除") }
+                }
+            },
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val chips = listOf<ServiceKind?>(null) + summary.byKind.map { it.first }
+            chips.forEach { kind ->
+                val on = kindFilter == kind
+                val label = if (kind == null) "全部 ${fmt(summary.total)}" else {
+                    val n = summary.byKind.firstOrNull { it.first == kind }?.second ?: 0L
+                    "${kind.label} ${fmt(n)}"
+                }
+                Text(
+                    label,
+                    fontSize = 11.sp,
+                    color = if (on) ui.onAccent else ui.sub,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (on) ui.accent else ui.line)
+                        .clickable { kindFilter = if (on) null else kind }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+        if (BlockLog.capped) {
+            Spacer(Modifier.height(6.dp))
+            Note("域名记录已达到上限，更早的域名被丢弃；次数统计不受影响。", ui.warn)
+        }
+    }
+
     if (shown.isNotEmpty()) {
         Spacer(Modifier.height(14.dp))
         Text(
-            "按次数排序 · 点开无需展开，原因直接写在下面",
+            if (filtering) "匹配 ${ranked.size} 个服务 · 按次数排序"
+            else "按次数排序 · 点开无需展开，原因直接写在下面",
             fontSize = 10.sp,
             color = ui.sub,
             modifier = Modifier.padding(start = 4.dp, bottom = 10.dp),
         )
         shown.forEachIndexed { index, hit ->
             if (index > 0) Spacer(Modifier.height(10.dp))
-            ServiceCard(hit)
+            ServiceCard(
+                hit = hit,
+                expanded = expandedKey == hit.key,
+                onToggleDomains = { expandedKey = if (expandedKey == hit.key) "" else hit.key },
+            )
         }
         if (ranked.size > shown.size) {
             Spacer(Modifier.height(10.dp))
-            Note("还有 ${ranked.size - shown.size} 个服务没显示，清空记录后会重新开始统计。")
+            Note("还有 ${ranked.size - shown.size} 个服务没显示，用上面的搜索或分类缩小范围。")
         }
+    } else if (filtering && hits.isNotEmpty()) {
+        Spacer(Modifier.height(14.dp))
+        Note("没有匹配「${query.ifBlank { kindFilter?.label ?: "" }}」的服务。换个关键字，或点「全部」看回完整列表。")
     }
 
     Spacer(Modifier.height(14.dp))
     Card {
         SectionLabel("这份记录怎么存的")
-        Note("只放在内存里：不写磁盘、不上传、不留时间线。退出应用或停止过滤就清空，最多保留 ${BlockLog.LIMIT} 个服务，每个服务只记 3 个示例域名。")
+        Note(
+            "只放在内存里：不写磁盘、不上传、不留时间线。退出应用或停止过滤就清空，" +
+                "最多保留 ${BlockLog.LIMIT} 个服务、每个服务最多 ${BlockLog.PER_SERVICE_DOMAINS} 个域名，" +
+                "全部合计 ${BlockLog.DOMAIN_TOTAL_LIMIT} 个上限。",
+        )
         Spacer(Modifier.height(4.dp))
         ToggleLine(
             "记录拦截明细",
@@ -723,7 +787,11 @@ private fun BlockLogPage(
 }
 
 @Composable
-private fun ServiceCard(hit: com.chengliu.app.core.BlockHit) {
+private fun ServiceCard(
+    hit: com.chengliu.app.core.BlockHit,
+    expanded: Boolean = false,
+    onToggleDomains: () -> Unit = {},
+) {
     val ui = LocalUi.current
     val tint = kindTint(hit.kind)
     Card {
@@ -776,11 +844,25 @@ private fun ServiceCard(hit: com.chengliu.app.core.BlockHit) {
                         lineHeight = 17.sp,
                     )
                 }
-                // 推断层卡片的标题本身就是域名，再列一遍只是重复；
-                // 只有归属明确的卡片才需要补一行「示例域名」
-                if (hit.evidence.isNotEmpty() && hit.domainText.isNotEmpty()) {
+                // 域名一行：收起时给概览，展开时全量列出（都在内存里，退出即消失）
+                if (hit.domains.isNotEmpty()) {
                     Spacer(Modifier.height(7.dp))
-                    Text(hit.domainText, fontSize = 10.sp, color = ui.sub)
+                    Text(
+                        if (expanded) hit.domains.joinToString("\n") else BlockDigest.domainLabel(hit),
+                        fontSize = 10.sp,
+                        color = ui.sub,
+                        lineHeight = 15.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (expanded) "收起域名" else "展开全部 ${hit.domains.size} 个域名",
+                        fontSize = 10.sp,
+                        color = ui.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(role = Role.Button) { onToggleDomains() }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
                 }
             }
         }
@@ -1396,7 +1478,10 @@ private fun AboutPage(onClear: () -> Unit, onCheckUpdate: () -> Unit) {
         SectionLabel("隐私")
         Note("查询过的域名不写入磁盘、不上传、不进系统日志。")
         Spacer(Modifier.height(8.dp))
-        Note("「拦截记录」里的服务名和示例域名只在内存里保留，最多 ${BlockLog.LIMIT} 个服务，退出应用即清空，可以在那一页关掉或随时清空。")
+        Note(
+            "「拦截记录」里的服务名和域名只在内存里保留，最多 ${BlockLog.LIMIT} 个服务、合计 ${BlockLog.DOMAIN_TOTAL_LIMIT} 个域名，" +
+                "退出应用即清空，可以在那一页关掉或随时清空。",
+        )
         Spacer(Modifier.height(8.dp))
         Note("落盘的只有「今日查询数 / 今日拦截数 / 绕过接管数」三个整数，跨天自动归零。")
         Spacer(Modifier.height(8.dp))
