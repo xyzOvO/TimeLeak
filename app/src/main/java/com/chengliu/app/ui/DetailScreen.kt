@@ -912,7 +912,7 @@ private fun RulesPage(
             waited++
         }
     }
-    // 三档条数写在各自文件头里；载入完成后改用真实解析结果，两者差几条是重复项。
+    // 各档条数写在各自文件头里；载入完成后改用真实解析结果，两者差几条是重复项。
     val counts = remember(tier, loaded) {
         RuleTier.values().associateWith { RuleStore.metaCount(ctx, it.key) ?: 0 }
     }
@@ -930,7 +930,7 @@ private fun RulesPage(
             Column(Modifier.weight(1f)) {
                 Text("内置规则", fontSize = 15.sp, color = ui.text)
                 Spacer(Modifier.height(4.dp))
-                Note("弱 / 中 / 强三档都随安装包带着，切换即用，不需要联网下载。")
+                Note("弱 / 中 / 推荐 / 强四档都随安装包带着，切换即用，不需要联网下载。")
             }
             Switch(checked = builtin, onCheckedChange = onBuiltinChange)
         }
@@ -959,7 +959,7 @@ private fun RulesPage(
                     Text(t.label, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ui.text)
                     Spacer(Modifier.width(8.dp))
                     Text("${fmt((counts[t] ?: 0).toLong())} 条", fontSize = 11.sp, color = ui.sub)
-                    if (t == RuleTier.MEDIUM) {
+                    if (t == RuleTier.RECOMMENDED) {
                         Spacer(Modifier.width(6.dp))
                         Box(
                             Modifier
@@ -967,7 +967,7 @@ private fun RulesPage(
                                 .background(ui.accent.copy(alpha = 0.16f))
                                 .padding(horizontal = 6.dp, vertical = 1.dp),
                         ) {
-                            Text("推荐", fontSize = 9.sp, color = ui.accent)
+                            Text("默认", fontSize = 9.sp, color = ui.accent)
                         }
                     }
                 }
@@ -1498,7 +1498,7 @@ private fun AboutPage(onClear: () -> Unit, onCheckUpdate: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Note("本版本不接管完整流量，因此不能按应用单独断网；该能力已预留扩展接口。")
         Spacer(Modifier.height(8.dp))
-        Note("内置规则分弱 / 中 / 强三档，全部随安装包提供，在「过滤规则」页切换即可；订阅只是补充，不是必需。误拦时优先加进放行名单。")
+        Note("内置规则分弱 / 中 / 推荐 / 强四档，全部随安装包提供，在「过滤规则」页切换即可；默认推荐档＝中档 + 1220 条精选广告与追踪子域；订阅只是补充，不是必需。误拦时优先加进放行名单。")
     }
     Spacer(Modifier.height(12.dp))
     Card {

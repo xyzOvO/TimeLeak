@@ -15,9 +15,9 @@ class AppPrefs(ctx: Context) {
         get() = sp.getBoolean(KEY_BUILTIN, true)
         set(v) = sp.edit().putBoolean(KEY_BUILTIN, v).apply()
 
-    /** 内置规则强度：weak / medium / strong，三档都随 APK 一起装着。 */
+    /** 内置规则强度：weak / medium / recommended / strong，四档都随 APK 一起装着。 */
     var ruleTier: String
-        get() = sp.getString(KEY_RULE_TIER, "medium") ?: "medium"
+        get() = sp.getString(KEY_RULE_TIER, "recommended") ?: "recommended"
         set(v) = sp.edit().putString(KEY_RULE_TIER, v).apply()
 
     var customBlocked: Set<String>

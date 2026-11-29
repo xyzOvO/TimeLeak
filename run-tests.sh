@@ -50,6 +50,7 @@ TEST_CLASSES=(
   com.chengliu.app.core.EmitThrottleTest
   com.chengliu.app.core.SkipEngineLoadTest
   com.chengliu.app.core.SystemPkgsTest
+  com.chengliu.app.data.RuleTierTest
   com.chengliu.app.core.HitMemoryTest
   com.chengliu.app.core.HitGeometryTest
   com.chengliu.app.core.HitRankerTest

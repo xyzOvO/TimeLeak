@@ -37,7 +37,7 @@ Two steps after install, or features won't work:
 |---|---|
 | **DNS only** | A VpnService redirects system DNS to local resolution; no full-traffic tunneling, minimal overhead |
 | **Local resolve + encrypted upstream** | Domain matching and resolution happen locally; encrypted upstream with ECS stripping by default; no query logs on disk |
-| **Three built-in tiers** | Weak / Medium / Strong ship inside the APK; switch in the "Filter Rules" page, no download needed |
+| **Four built-in tiers** | Weak / Medium / Recommended / Strong ship inside the APK; switch in the "Filter Rules" page, no download needed. The default "Recommended" tier is Medium plus 1,220 curated ad/tracking subdomains, with shared CDNs excluded so normal assets are not caught |
 | **Anti-misfire allowlist** | Built-in allowlist always wins, so system probes / push domains aren't blocked by accident |
 | **Optional subscriptions** | Import public subscriptions (e.g. GKD official) as supplements — not required |
 | **Honest status** | When the service is off, VPN isn't granted, or rules are loading, the UI says why |

@@ -88,7 +88,7 @@ object BackupRestore {
         }
 
         bool("builtinEnabled") { p.builtinEnabled = it }
-        str("ruleTier") { if (it in listOf("weak", "medium", "strong")) p.ruleTier = it }
+        str("ruleTier") { if (it in listOf("weak", "medium", "recommended", "strong")) p.ruleTier = it }
         setOf("customBlocked") { p.customBlocked = it }
         setOf("customAllowed") { p.customAllowed = it }
         // 订阅地址同样是「会被程序主动请求的 URL」：只收 https，和界面里的校验保持一致。

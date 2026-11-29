@@ -5,11 +5,12 @@ import com.chengliu.app.core.RuleParser
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 内置规则的三档强度。
+ * 内置规则的四档强度。
  *
- * 三份文件都打进 APK，开箱即用，不需要用户自己去导订阅：
+ * 四份文件都打进 APK，开箱即用，不需要用户自己去导订阅：
  * 弱档是整域广告平台，零误伤；中档加上统计 / 埋点 / 归因 / 推送 SDK 的子域；
- * 强档是 anti-AD 的全量精确子域表,拦得最干净，个别小众站点可能被牵连。
+ * 推荐档 = 中档 + 从强档里挑出的广告/追踪子域（排除共享 CDN，避免牵连正常资源）；
+ * 强档是 anti-AD 的全量精确子域表，拦得最干净，个别小众站点可能被牵连。
  *
  * 档位只影响「内置规则」这一层，用户自己加的拦截与订阅照常生效。
  */
@@ -21,10 +22,11 @@ enum class RuleTier(
 ) {
     WEAK("weak", "弱档", "rules/weak.txt", "只含整域广告平台，零误伤"),
     MEDIUM("medium", "中档", "rules/medium.txt", "弱档 + 统计、埋点、归因、推送 SDK 子域"),
+    RECOMMENDED("recommended", "推荐档", "rules/recommended.txt", "中档 + 精选广告与追踪子域，覆盖更广、误伤仍然只落在精确子域"),
     STRONG("strong", "强档", "rules/strong.txt", "全量精确子域表，拦得最干净");
 
     companion object {
-        fun of(key: String?): RuleTier = entries.firstOrNull { it.key == key } ?: MEDIUM
+        fun of(key: String?): RuleTier = entries.firstOrNull { it.key == key } ?: RECOMMENDED
     }
 }
 
