@@ -122,16 +122,33 @@ object ExtraRules {
     }
 
     private fun matchOriginal(nodes: List<Node>, screenW: Int): Hit? {
-        val cands = ArrayList<Pair<Int, Node>>(2)
+        val cands = ArrayList<Pair<Int, Node>>(3)
         for ((i, n) in nodes.withIndex()) {
             val s = n.text.ifEmpty { n.desc }.trim()
             if (s.length > 20 || n.width >= screenW * 0.45f) continue
             if (!ORIGINAL_BTN.matches(s)) continue
             cands.add(i to n)
-            if (cands.size > 1) return null
         }
-        val (i, n) = cands.singleOrNull() ?: return null
-        return Hit(Kind.WECHAT_ORIGINAL, i, n.text.ifEmpty { n.desc })
+        if (cands.isEmpty()) return null
+        // 同一颗按钮在树里常常出现两次：文字节点自己一份，外层容器再用 contentDescription
+        // 记一份。早先「看到第二个候选就放弃」把这种情况整个拒掉，真机上就是
+        // 「大部分时候不点」。这里先按「位置基本重叠」把同一颗按钮合并，只留最内层
+        // （面积最小）那个；合并之后仍有多个互不相干的目标才放弃。
+        val inner = cands.minByOrNull { it.second.width.toLong() * it.second.height } ?: return null
+        val conflict = cands.any { (_, n) -> n !== inner.second && !sameTarget(inner.second, n) }
+        if (conflict) return null
+        return Hit(Kind.WECHAT_ORIGINAL, inner.first, inner.second.text.ifEmpty { inner.second.desc })
+    }
+
+    /** 两个候选是不是同一颗按钮：互相包含，或交叠面积占较小者 70% 以上。 */
+    private fun sameTarget(a: Node, b: Node): Boolean {
+        if (a === b) return true
+        val interW = minOf(a.right, b.right) - maxOf(a.left, b.left)
+        val interH = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+        if (interW <= 0 || interH <= 0) return false
+        val small = minOf(a.width.toLong() * a.height, b.width.toLong() * b.height)
+        if (small <= 0L) return false
+        return interW.toLong() * interH * 100 >= small * 70
     }
 
     /**

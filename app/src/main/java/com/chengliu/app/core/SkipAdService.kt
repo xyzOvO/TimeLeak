@@ -208,6 +208,15 @@ class SkipAdService : AccessibilityService() {
     /** 附加动作节流，避免每轮轮询都做一次全树扫描。 */
     private var lastExtraAt = 0L
 
+    // 附加动作（查看原图 / 青少年弹窗）自己的一套记账。
+    // 它们点的不是广告，绝不能借用广告会话的 sessionClicks / cooldownUntil：
+    // 那两个数字的口径是「一个开屏窗最多点两个广告」，借用之后同一个应用里
+    // 点第三下就再也不点了，而且只有从外部重新进入该应用才会清零。
+    private var lastExtraClickAt = 0L
+    private var extraWindowClicks = 0
+    /** 同一个附加目标（key）两次点击的最小间隔，取代原来的 clickCounts 次数上限。 */
+    private val extraSameAt = HashMap<String, Long>()
+
     /** 安装弹窗节流：安装器窗口自己一套，不占广告扫描的节流。 */
     private var lastInstallAt = 0L
 
@@ -536,6 +545,9 @@ class SkipAdService : AccessibilityService() {
         // App 内部切页面不算新会话：冷却与去重都不能在这里被清掉，
         // 否则刷列表时每切一页都能重新获得一次点击机会。
         windowFresh = fresh
+        // 换个窗口（含同一应用内切到图片预览页）就把附加动作的配额还回去：
+        // 「查看原图」是逐张图各点一次的正常用法，不该被上一张图的计数挡住。
+        extraWindowClicks = 0
         if (fresh) {
             // 只有真正新进一个应用才允许重新开始点。
             // App 内部切页面（闪屏 -> 主页）也算 Activity 变化，如果在这里
@@ -1268,9 +1280,18 @@ class SkipAdService : AccessibilityService() {
         if (observe) return false // 观察模式只识别不点击，附加动作同样不执行
         if (now - lastExtraAt < EXTRA_SCAN_GAP_MS) return false
         lastExtraAt = now
-        if (now < cooldownUntil || sessionClicks >= MAX_SESSION_CLICKS) return false
-        if (now - lastInteractAt < 900) return false
+        // 只受自己的配额约束：每窗口最多 3 次、两次之间至少 800ms。
+        if (extraWindowClicks >= EXTRA_MAX_PER_WINDOW) return false
+        if (now - lastExtraClickAt < EXTRA_CLICK_GAP_MS) return false
         if (currentPolicy.mode == PolicyMode.DISABLED) return false
+        // 用户刚触摸过（点开图片那一下）就让一让，但**不丢这一轮**：
+        // 附加动作往往正是这次触摸引出来的，丢了之后没有任何事件会再触发它。
+        if (now - lastInteractAt < EXTRA_BUSY_MS) {
+            pendingScanPkg = realPkg
+            handler.removeCallbacks(pendingScan)
+            handler.postDelayed(pendingScan, EXTRA_BUSY_MS - (now - lastInteractAt) + 40)
+            return false
+        }
         val nodes = refs.map {
             ExtraRules.Node(
                 it.text, it.desc, it.id,
@@ -1338,12 +1359,16 @@ class SkipAdService : AccessibilityService() {
     ): Boolean {
         val base = "extra:${hit.kind.name}|" + ref.id + "|" + ref.text.replace(NUM, "")
         val key = base + "|" + ref.bounds.left + "," + ref.bounds.top
-        if ((clickCounts[key] ?: 0) >= MAX_SAME_CLICKS) {
-            android.util.Log.i("SkipAd", "附加动作未执行(${hit.kind.label}): 同控件已点满")
+        // 同一颗按钮（同 id、同文案、同位置）只在 1.5 秒内算「刚点过」。
+        // 原来是「累计 2 次就永久拒」，而这类逐张点一次的场景里，每张的按钮都落在
+        // 同一位置、同一文案上，于是同一次会话里第三张之后再也不点 —— 这正是「大多时候不点」的主因。
+        val sinceSame = now - (extraSameAt[key] ?: 0L)
+        if (sinceSame < EXTRA_SAME_GAP_MS) {
+            android.util.Log.i("SkipAd", "附加动作未执行(${hit.kind.label}): 同控件 ${sinceSame}ms 前刚点过")
             return false
         }
-        if (now - lastClickAt < gapMs) {
-            android.util.Log.i("SkipAd", "附加动作未执行(${hit.kind.label}): 冷却中，还差 ${gapMs - (now - lastClickAt)}ms")
+        if (now - lastExtraClickAt < gapMs) {
+            android.util.Log.i("SkipAd", "附加动作未执行(${hit.kind.label}): 冷却中，还差 ${gapMs - (now - lastExtraClickAt)}ms")
             return false
         }
         val node = scanNodes.getOrNull(ref.nodeIndex)
@@ -1404,7 +1429,10 @@ class SkipAdService : AccessibilityService() {
                 policyAllowed = true,
             ),
             ad = false,
+            extra = true,
         )
+        extraSameAt[key] = now
+        extraWindowClicks++
         // 测试模式：mark() 刚给这个控件记了一次，立刻抹掉，让它永远停在 1 次，
         // 从而绕过 MAX_SAME_CLICKS 的 2 次上限；关掉开关后计数也是干净的。
         // 只针对安装拦截，青少年的「我知道了」和微信原图仍受原上限约束。
@@ -1959,17 +1987,20 @@ class SkipAdService : AccessibilityService() {
         ad: Boolean = true,
         verifyMs: Int = 0,
         viewId: String = "",
+        extra: Boolean = false,
     ) {
         scanHitRule = d.rule
-        lastClickKey = key
-        lastClickBase = base
-        lastClickLeft = left
-        lastClickTop = top
-        lastClickAt = now
-        sessionClicks++
-        clickCounts[key] = (clickCounts[key] ?: 0) + 1
-        // 规则冷却：点击成功后 2 秒内同窗口不再点；窗口变化会清零。
-        cooldownUntil = now + Weights.COOLDOWN_MS
+        if (!extra) {
+            lastClickKey = key
+            lastClickBase = base
+            lastClickLeft = left
+            lastClickTop = top
+            lastClickAt = now
+            sessionClicks++
+            clickCounts[key] = (clickCounts[key] ?: 0) + 1
+            // 规则冷却：点击成功后 2 秒内同窗口不再点；窗口变化会清零。
+            cooldownUntil = now + Weights.COOLDOWN_MS
+        }
         // 点过一次之后，本窗口余下的轮询不再是「新窗口会话」，
         // 否则 freshWindow 会一直为 true，把冷却判定在决策层抵消掉。
         windowFresh = false
@@ -2376,6 +2407,18 @@ class SkipAdService : AccessibilityService() {
 
         /** 附加动作全树判定的最小间隔，避免每轮轮询都做一次匹配。 */
         const val EXTRA_SCAN_GAP_MS = 500L
+
+        /** 附加动作两次点击的最小间隔（跨目标）。 */
+        const val EXTRA_CLICK_GAP_MS = 800L
+
+        /** 同一个附加目标（同 id、同文案、同位置）两次点击的最小间隔。 */
+        const val EXTRA_SAME_GAP_MS = 1500L
+
+        /** 用户刚触摸过就让一让：450ms 之后补扫，而不是把这一轮丢掉。 */
+        const val EXTRA_BUSY_MS = 450L
+
+        /** 每个窗口最多替用户点几次附加动作，防跑飞。 */
+        const val EXTRA_MAX_PER_WINDOW = 3
 
         /** 安装器窗口的扫描间隔。比附加动作略宽：安装弹窗只有一次有效时机。 */
         const val INSTALL_SCAN_GAP_MS = 600L

@@ -114,11 +114,44 @@ class ExtraRulesTest {
     }
 
     @Test
-    fun wechatOriginalRejectsDuplicatesAndDisabledFlag() {
-        val two = listOf(node("查看原图"), node("查看原图"))
-        assertNull(match(two, pkg = ExtraRules.WECHAT_PKG))
+    fun wechatOriginalRejectsDisabledFlag() {
         assertNull(match(listOf(node("查看原图")), pkg = ExtraRules.WECHAT_PKG,
             flags = ExtraRules.Flags(wechatOriginal = false)))
+    }
+
+    /**
+     * 同一颗按钮在树里出现两次（文字节点一份、外层容器用 contentDescription 再记一份）
+     * 是常态，不能因此放弃；真机上的表现就是「大部分时候不点」。
+     */
+    @Test
+    fun wechatOriginalMergesSameButtonSeenTwice() {
+        val twice = listOf(
+            node("查看原图"),
+            node("查看原图", left = 396, top = 896, right = 604, bottom = 964),
+        )
+        val hit = match(twice, pkg = ExtraRules.WECHAT_PKG)
+        assertEquals(ExtraRules.Kind.WECHAT_ORIGINAL, hit?.kind)
+        // 取面积更小的那个（更内层），索引是 0。
+        assertEquals(0, hit?.index)
+    }
+
+    @Test
+    fun wechatOriginalPrefersInnerNodeWhenParentAlsoMatches() {
+        val parent = node("查看原图", left = 320, top = 880, right = 680, bottom = 980, desc = "查看原图")
+        val child = node("查看原图", left = 400, top = 900, right = 600, bottom = 960)
+        val hit = match(listOf(parent, child), pkg = ExtraRules.WECHAT_PKG)
+        assertEquals(ExtraRules.Kind.WECHAT_ORIGINAL, hit?.kind)
+        assertEquals(1, hit?.index)
+    }
+
+    /** 两个真正分开的「查看原图」——判断不了用户要哪一张，宁可放弃。 */
+    @Test
+    fun wechatOriginalRejectsTwoDistinctButtons() {
+        val two = listOf(
+            node("查看原图", top = 300, bottom = 360),
+            node("查看原图", top = 1400, bottom = 1460),
+        )
+        assertNull(match(two, pkg = ExtraRules.WECHAT_PKG))
     }
 
     @Test
