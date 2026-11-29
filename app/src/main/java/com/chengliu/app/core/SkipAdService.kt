@@ -760,6 +760,12 @@ class SkipAdService : AccessibilityService() {
                 scanNodes.add(root)
                 // 事件里的包名可能是上一个窗口的（切回本应用时尤其明显），以窗口根节点的包名为准
                 realPkg = root.packageName?.toString() ?: pkg
+                // 附加动作（原图 / 青少年弹窗）不归广告策略管：它们点的不是广告，
+                // 有自己的开关、二次验证与冷却。两点配套：
+                // ① 开关开着时把遍历深度放宽 —— 图片预览页的按钮常压在 12 层以外；
+                // ② 开关开着时不因为「该应用不自动点击」就放弃取树，否则连候选都没有。
+                val extrasOn = extraTeen || extraWechat
+                val collectDepth = if (extrasOn) EXTRA_COLLECT_DEPTH else MAX_DEPTH
                 val dm = resources.displayMetrics
                 screen = Rect(0, 0, dm.widthPixels, dm.heightPixels)
                 // 取树的第一跳（拿窗口根节点）单独计时：那是系统 API，不归我们控制，
@@ -786,7 +792,7 @@ class SkipAdService : AccessibilityService() {
                     INSTALLER_PKGS.contains(realPkg) -> {
                         // 安装器窗口只跑安装弹窗拦截（还要接着匹配，所以取树）
                         if (extraInstall && !observe) {
-                            collect(root, refs, geoCands, plan, 0, screen, deadline, 0)
+                            collect(root, refs, geoCands, plan, 0, screen, deadline, 0, collectDepth)
                         }
                         else {
                             abortResult = BeatResult.SELF
@@ -795,7 +801,8 @@ class SkipAdService : AccessibilityService() {
                     }
                     // 银行 / 支付类：连窗口内容都不看，也不要留任何误点的可能。
                     // 观察模式例外：只识别、只记录，依然不会执行任何点击。
-                    !observe && SkipPolicyStore.forPkg(this, realPkg).mode == PolicyMode.DISABLED -> {
+                    !observe && !extrasOn &&
+                        SkipPolicyStore.forPkg(this, realPkg).mode == PolicyMode.DISABLED -> {
                         abortResult = BeatResult.POLICY
                         abortNote = "应用策略为不自动点击"
                     }
@@ -836,10 +843,10 @@ class SkipAdService : AccessibilityService() {
                                 // 就一个节点都查不到了，如果在这里忘掉，下次冷启动永远用不上记忆。
                                 // 所以记忆只当提示用：查不到就老实走完整扫描，条目不删，
                                 // 等下一次点中别的控件时自然覆盖。
-                                collect(root, refs, geoCands, plan, 0, screen, deadline, 0)
+                                collect(root, refs, geoCands, plan, 0, screen, deadline, 0, collectDepth)
                             }
                         } else {
-                            collect(root, refs, geoCands, plan, 0, screen, deadline, 0)
+                            collect(root, refs, geoCands, plan, 0, screen, deadline, 0, collectDepth)
                         }
                     }
                 }
@@ -966,6 +973,15 @@ class SkipAdService : AccessibilityService() {
                 policyAt = now
             }
             val policy = currentPolicy
+            // 附加动作放在所有广告闸门之前：它们点的不是广告，不该被「不自动点击」
+            // 「未开启弹窗轮」「只跳过开屏」这些策略连坐。真机上的表现就是
+            // 「开关开了、节点也读到了，却永远不点」，因为这之前已经 return 了。
+            nodeCount = refs.size
+            if (scanExtra(refs, screen, now, realPkg)) {
+                beatResult = BeatResult.HIT
+                beatNote = "附加动作"
+                return
+            }
             if (policy.mode == PolicyMode.DISABLED && !observe) {
                 beatResult = BeatResult.POLICY
                 beatNote = "应用策略为不自动点击"
@@ -1012,7 +1028,7 @@ class SkipAdService : AccessibilityService() {
             )
             nodeCount = refs.size
             // 附加动作（青少年弹窗 / 微信原图）默认全关，开关没开时一行退出、零开销。
-            if (scanExtra(refs, screen, now, realPkg)) return
+            // 附加动作已在广告闸门之前执行过一次，这里不再重复匹配。
             // 候选 = 有文案或 id、够窄、且不是业务按钮。这个数字是心跳里最有用的，
             // 它能直接回答「到底是没扫到，还是扫到了但没有一个算候选」。
             candidateCount = refs.count { r ->
@@ -1283,7 +1299,10 @@ class SkipAdService : AccessibilityService() {
         // 只受自己的配额约束：每窗口最多 3 次、两次之间至少 800ms。
         if (extraWindowClicks >= EXTRA_MAX_PER_WINDOW) return false
         if (now - lastExtraClickAt < EXTRA_CLICK_GAP_MS) return false
-        if (currentPolicy.mode == PolicyMode.DISABLED) return false
+        // 刻意不检查 PolicyMode.DISABLED：那是「这个应用的广告别自动点」，
+        // 而附加动作（查看原图 / 青少年弹窗）不是广告，由各自的开关决定，
+        // 复用同一套二次验证与冷却。否则给应用设了「不自动点击」的用户，
+        // 打开原图开关也永远点不动。
         // 用户刚触摸过（点开图片那一下）就让一让，但**不丢这一轮**：
         // 附加动作往往正是这次触摸引出来的，丢了之后没有任何事件会再触发它。
         if (now - lastInteractAt < EXTRA_BUSY_MS) {
@@ -1302,7 +1321,11 @@ class SkipAdService : AccessibilityService() {
         val hit = ExtraRules.match(
             realPkg, nodes, screen.width(), screen.height(),
             ExtraRules.Flags(teenPopup = extraTeen, wechatOriginal = extraWechat),
-        ) ?: return false
+        ) ?: run {
+            // 排障用：能一眼看出是「没扫到候选」还是「文案/尺寸没对上」。
+            android.util.Log.d("SkipAd", "附加动作未命中: 节点=${refs.size} 策略=${currentPolicy.mode}")
+            return false
+        }
         val ref = refs.getOrNull(hit.index) ?: return false
         return extraClick(ref, now, hit)
     }
@@ -1377,7 +1400,7 @@ class SkipAdService : AccessibilityService() {
             return false
         }
         val fresh = Rect()
-        val v = verifyBeforeClick(ref, node, fresh, expectPkg, installMode)
+        val v = verifyBeforeClick(ref, node, fresh, expectPkg, installMode, extraMode = !installMode)
         if (v.deny != null) {
             android.util.Log.i("SkipAd", "附加动作未执行(${hit.kind.label}): ${v.deny}")
             return false
@@ -1523,8 +1546,10 @@ class SkipAdService : AccessibilityService() {
         screen: Rect,
         deadline: Long,
         index: Int,
+        /** 遍历深度上限：常规 12 层；附加动作开着时放宽到 [EXTRA_COLLECT_DEPTH]。 */
+        depthLimit: Int = MAX_DEPTH,
     ) {
-        if (node == null || depth > MAX_DEPTH || out.size >= MAX_NODES) return
+        if (node == null || depth > depthLimit || out.size >= MAX_NODES) return
         if (scanNodes.size >= MAX_VISITED) return
         if (android.os.SystemClock.elapsedRealtime() > deadline) return
         val text = node.text?.toString()?.trim().orEmpty()
@@ -1570,7 +1595,9 @@ class SkipAdService : AccessibilityService() {
             if (scanNodes.size >= MAX_VISITED || out.size >= MAX_NODES) return
             val child = node.getChild(i) ?: continue
             scanNodes.add(child)
-            collect(child, out, geo, plan, depth + 1, screen, deadline, scanNodes.size - 1)
+            collect(
+                child, out, geo, plan, depth + 1, screen, deadline, scanNodes.size - 1, depthLimit,
+            )
         }
     }
 
@@ -1902,6 +1929,8 @@ class SkipAdService : AccessibilityService() {
         fresh: Rect,
         expectPkg: String = policyPkg,
         installMode: Boolean = false,
+        /** 附加动作：跳过「该应用不自动点击」这条策略检查，其余验证一步不少。 */
+        extraMode: Boolean = false,
     ): Verify {
         if (!node.refresh()) return Verify("控件已消失", 0, false)
         if (!node.isVisibleToUser || !node.isEnabled) return Verify("控件已不可见", 0, false)
@@ -1944,7 +1973,7 @@ class SkipAdService : AccessibilityService() {
         } finally {
             recycleNode(root)
         }
-        if (!installMode && currentPolicy.mode == PolicyMode.DISABLED) {
+        if (!installMode && !extraMode && currentPolicy.mode == PolicyMode.DISABLED) {
             return Verify("该应用策略为不自动点击", driftPx, false)
         }
         return Verify(null, driftPx, reanchored)
@@ -2376,6 +2405,12 @@ class SkipAdService : AccessibilityService() {
 
         /** 单次遍历超时：超时即停，不让畸形界面拖住主线程。 */
         const val SCAN_TIMEOUT_MS = 120L
+
+        /**
+         * 附加动作开启时的遍历深度：图片预览页的「查看原图」常压在 12 层以外，
+         * 用常规深度根本读不到，表现就是「开关开着却永远不点」。
+         */
+        const val EXTRA_COLLECT_DEPTH = 20
 
         /** 遍历深度 / 候选数 / 访问总数上限。 */
         const val MAX_DEPTH = 12
