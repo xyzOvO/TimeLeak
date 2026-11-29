@@ -1530,6 +1530,46 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope
     )
 }
 
+/**
+ * 可折叠的一张小卡：标题 + 一行摘要，默认收起。
+ * 设置项越加越多，全摊开一屏放不下，也看不清重点；收起时只留「是什么」。
+ */
+@Composable
+private fun FoldCard(
+    title: String,
+    note: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val ui = LocalUi.current
+    Card {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = if (open) "收起$title" else "展开$title",
+                ) { onToggle() }
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 14.sp, color = ui.text, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(3.dp))
+                Note(note)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(if (open) "收起 ∧" else "展开 ∨", fontSize = 12.sp, color = ui.accent)
+        }
+        if (open) {
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
 @Composable
 private fun SectionLabel(text: String) {
     val ui = LocalUi.current
@@ -1879,7 +1919,9 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
     var installedApps by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
 
     // ---------------- 高级（默认折叠，不新增页面、不占主界面） ----------------
-    var showAdvanced by remember { mutableStateOf(false) }
+    var advancedTap by remember { mutableStateOf(false) }
+    var advancedNotice by remember { mutableStateOf(false) }
+    var advancedExtra by remember { mutableStateOf(false) }
     var gestureFallback by remember { mutableStateOf(prefs.gestureFallback) }
     var fastPath by remember { mutableStateOf(prefs.skipFastPath) }
     var geoTap by remember { mutableStateOf(prefs.skipGeoTap) }
@@ -2478,6 +2520,26 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
 
     // 开启状态卡：把「开关开了没」「系统授权了没」「服务真的连上了没」讲清楚
     Card {
+        ToggleLine(
+            title = "自动跳过开屏广告",
+            note = "功能总开关；是否真正生效，看下面这一行状态",
+            checked = enabled,
+            onChange = { want ->
+                enabled = want
+                prefs.skipAdEnabled = want
+                // 已授权但服务没连上（假绑定）也要引导去设置重开，不能只看系统开关；
+                // 只观察模式属于正常状态，不该误报成「没生效」。
+                val st = readSkipAdStatus(ctx, want).status
+                if (want && st != SkipAdStatus.RUNNING && st != SkipAdStatus.OBSERVING) {
+                    message = if (openAccessibilitySettings(ctx)) {
+                        "请在「已安装的服务」里找到 Time Leak 跳过广告并开启"
+                    } else {
+                        "无法打开无障碍设置，请手动前往系统设置"
+                    }
+                }
+            },
+        )
+        Spacer(Modifier.height(10.dp))
         val tint = when (skipStatus.status) {
             SkipAdStatus.RUNNING -> ui.active
             SkipAdStatus.OFF -> ui.sub
@@ -2540,50 +2602,9 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
             Spacer(Modifier.height(6.dp))
             Note("授权后回到这一页，状态会自动更新。")
         }
-    }
-    Spacer(Modifier.height(12.dp))
-
-    // 全部设置里只有这两项真的需要他拍板：一个决定「在哪猜」，一个决定「猜了之后点不点」。
-    Card {
-        SectionLabel("需要你决定")
-        Note("其余开关都有安全默认值，可以不动；这两项直接决定会不会点错东西。")
-        Spacer(Modifier.height(6.dp))
-        Note(
-            "观察模式：" + (if (observe) "开 · 只识别不点击" else "关 · 命中就真的点") +
-                "；猜测白名单：" + (if (guessApps.isEmpty()) "空 · 谁都不猜" else "${guessApps.size} 个应用可猜") +
-                "（在下面「猜测白名单」里改）",
-        )
-    }
-    Spacer(Modifier.height(12.dp))
-
-    // 安全观察模式放在状态卡正下方：这是规则上线前最该先看到的东西。
-    Card {
-        SectionLabel("安全观察模式（核心功能）")
-        ToggleLine(
-            "只识别规则，不执行点击",
-            "开启后完整识别跳过按钮、关闭按钮与广告类型，逐条记录文本 / ID / 规则 / 置信度，但不会点任何控件、不会按返回键",
-            observe,
-        ) {
-            observe = it
-            prefs.observeMode = it
-        }
-        Spacer(Modifier.height(6.dp))
-        Note(
-            if (observe) {
-                "当前：观察模式，未点击。确认侧栏「安全观察」里的命中详情没问题后，关掉本开关即切回自动执行。"
-            } else {
-                "当前：自动执行。建议先开观察模式跑几个应用，确认没有误命中正常按钮再保持自动执行。"
-            },
-            if (observe) ui.warn else ui.sub,
-        )
-        Spacer(Modifier.height(6.dp))
-        Note("识别记录只存内存，退出即清空；不落盘、不进备份、不上传。")
-    }
-    Spacer(Modifier.height(12.dp))
-
-    Card {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            SectionLabel("今日")
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("今日 $skipCount 次跳过 · 拦下 $shakeCount 次摇一摇", fontSize = 12.sp, color = ui.sub)
             Spacer(Modifier.weight(1f))
             Text(
                 "清零",
@@ -2599,43 +2620,40 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
                 },
             )
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("$skipCount", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = ui.text)
-                Note("已跳过广告")
-            }
-            Column(Modifier.weight(1f)) {
-                Text("$shakeCount", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = ui.text)
-                Note("拦下摇一摇")
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Note("计数只存在本机，跨天自动归零。")
     }
     Spacer(Modifier.height(12.dp))
 
+    // 安全观察模式放在状态卡正下方：这是规则上线前最该先看到的东西。
     Card {
-        ToggleLine(
-            title = "自动跳过开屏广告",
-            note = "功能总开关；是否真正生效，以上方状态卡为准",
-            checked = enabled,
-            onChange = { want ->
-                enabled = want
-                prefs.skipAdEnabled = want
-                // 已授权但服务没连上（假绑定）也要引导去设置重开，不能只看系统开关；
-                // 只观察模式属于正常状态，不该误报成「没生效」。
-                val st = readSkipAdStatus(ctx, want).status
-                if (want && st != SkipAdStatus.RUNNING && st != SkipAdStatus.OBSERVING) {
-                    message = if (openAccessibilitySettings(ctx)) {
-                        "请在「已安装的服务」里找到 Time Leak 跳过广告并开启"
-                    } else {
-                        "无法打开无障碍设置，请手动前往系统设置"
-                    }
-                }
-            },
+        SectionLabel("安全观察模式（核心功能）")
+        Note(
+            "只有两项真需要你拍板：观察模式 " + (if (observe) "开（只识别不点）" else "关（命中就点）") +
+                "；猜测白名单 " + (if (guessApps.isEmpty()) "空（谁都不猜）" else "${guessApps.size} 个应用可猜") +
+                "。其余开关都有安全默认值。",
         )
+        Spacer(Modifier.height(6.dp))
+        ToggleLine(
+            "只识别规则，不执行点击",
+            "开启后照常识别并逐条记录文本 / ID / 规则 / 置信度，但不点控件、不按返回键",
+            observe,
+        ) {
+            observe = it
+            prefs.observeMode = it
+        }
+        Spacer(Modifier.height(6.dp))
+        Note(
+            if (observe) {
+                "当前：观察模式。确认侧栏「安全观察」里的命中详情没问题后，关掉本开关即切回自动执行。"
+            } else {
+                "当前：自动执行。建议先开观察模式跑几个应用，确认没有误命中再保持自动执行。"
+            },
+            if (observe) ui.warn else ui.sub,
+        )
+        Spacer(Modifier.height(4.dp))
+        Note("识别记录只存内存，退出即清空。")
     }
     Spacer(Modifier.height(12.dp))
+
     Card {
         ToggleLine(
             title = "内置通用跳过词",
@@ -2643,9 +2661,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
             checked = builtin,
             onChange = { builtin = it; prefs.skipBuiltin = it },
         )
-    }
-    Spacer(Modifier.height(12.dp))
-    Card {
+        Spacer(Modifier.height(10.dp))
         ToggleLine(
             title = "拦截摇一摇跳转",
             note = "打开 App 时手机一晃就跳去浏览器/应用商店/电商？跳过去的一瞬间自动退回原应用。",
@@ -2662,7 +2678,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
     }
     Spacer(Modifier.height(12.dp))
     Card {
-        SectionLabel("规则来源")
+        SectionLabel("规则")
         Note("内置广告 SDK 特征（穿山甲 / 优量汇 / 快手 / 百度等），跨应用通用，不需要任何订阅；下面是按 App 精调的订阅规则。")
         Spacer(Modifier.height(8.dp))
         if (subs.isEmpty()) {
@@ -2689,14 +2705,12 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
         }
         Spacer(Modifier.height(6.dp))
         Note("$updatedLabel · 已解析 $subCount 组应用规则")
-    }
-    Spacer(Modifier.height(12.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        ActionButton("＋ 添加源", { showAdd = true }, Modifier.weight(1f))
-        ActionButton(if (refreshing) "更新中…" else "立即更新", { refresh() }, Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(12.dp))
-    Card {
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActionButton("＋ 添加源", { showAdd = true }, Modifier.weight(1f))
+            ActionButton(if (refreshing) "更新中…" else "立即更新", { refresh() }, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
         ToggleLine(
             title = "每天自动更新规则",
             note = "打开这一页时检查一次，超过一天就静默拉取。只下载规则文本，不上传任何东西。",
@@ -2714,9 +2728,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
                 message = "已恢复默认订阅源，点「立即更新」生效"
             },
         )
-    }
-    Spacer(Modifier.height(12.dp))
-    Card {
+        Spacer(Modifier.height(12.dp))
         SectionLabel("自定义规则")
         Note("内置和订阅都没覆盖到的 App，可以在这里补一条。语法和主流跳过工具一致，但不需要安装它们。")
         Spacer(Modifier.height(8.dp))
@@ -2746,7 +2758,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
     }
     Spacer(Modifier.height(12.dp))
     Card {
-        SectionLabel("应用级跳过策略")
+        SectionLabel("按应用")
         Note("按应用决定要不要自动点。点条目可改档位；没列出的应用会按包名和应用名自动归类。")
         Spacer(Modifier.height(8.dp))
 
@@ -2794,18 +2806,9 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
         Note("自动归类：银行 / 支付 / 政务 → 不自动点击；电商 → 只跳过开屏；短视频 → 仅明确开屏按钮；其余 → 开屏 + 推广弹窗。")
         Spacer(Modifier.height(6.dp))
         Note("逐应用的开关、保护名单、最近使用与导入导出在侧栏「应用规则」页；这里保留常用预置的快捷入口。")
-    }
-    Spacer(Modifier.height(12.dp))
-
-    // 猜测白名单：自绘跳过按钮的广告只能靠「位置 + 个头」猜，风险按应用分开管。
-    Card {
+        Spacer(Modifier.height(12.dp))
         SectionLabel("猜测白名单（按应用）")
-        Note(
-            "有的广告把「跳过」直接画在画面上，控件里既没有文字也没有 id，只能靠「贴角落 + 个头小 + 自身可点」去猜。" +
-                "猜测有风险：普通设置页右上角的「去设置」长得一模一样，真机上就被点掉过。" +
-                "所以默认一个都不猜；在这里放行的应用会放开猜——四个角都认、不再要求广告话术、" +
-                "窗口占屏六成即可，每个开屏窗口最多两次，仍然走完整判定、二次验证与点击后复核。",
-        )
+        Note("猜测有风险（普通设置页右上角的「去设置」长得一模一样，真机上被点掉过），所以默认谁都不猜；放行的应用才开放四个角，每窗口最多两次，仍走完整判定与点后复核。")
         Spacer(Modifier.height(8.dp))
         ToggleLine(
             "允许在名单内猜测",
@@ -2833,133 +2836,128 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
     }
     Spacer(Modifier.height(12.dp))
 
-    // 高级：增强项全部收在这张默认折叠的卡里，不新增页面、不占主界面高度。
-    Card {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = if (showAdvanced) "收起高级设置" else "展开高级设置",
-                ) { showAdvanced = !showAdvanced }
-                .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    // 高级项拆成三张可折叠小卡：默认都收起，只留一句「是什么」，需要时再展开。
+    FoldCard(
+        title = "点得准一点",
+        note = "手势兜底 · 按 id 直取 · 圆形倒计时",
+        open = advancedTap,
+        onToggle = { advancedTap = !advancedTap },
+    ) {
+        ToggleLine(
+            "手势点击兜底",
+            "控件自身点不动时，按坐标补一次手势点击；仍然走原来的广告判定与二次验证",
+            gestureFallback,
+        ) { gestureFallback = it; prefs.gestureFallback = it }
+        ToggleLine(
+            "按 id 直取跳过按钮",
+            "记住上次点中的控件 id，下次开屏直接定位它，不再遍历整棵节点树（约 110ms）；" +
+                "取到的仍是真节点，判定与二次验证一步不少。异常时关掉即回到完整扫描",
+            fastPath,
+        ) { fastPath = it; prefs.skipFastPath = it }
+        ToggleLine(
+            "识别圆形倒计时按钮",
+            "开屏角落只有「3」「3s」的圆形跳过按钮，按内置强信号识别；不是自绘坐标点击",
+            roundCountdown,
+        ) { roundCountdown = it; prefs.roundCountdown = it }
+
+        
+    }
+    Spacer(Modifier.height(12.dp))
+    FoldCard(
+        title = "提示与保活",
+        note = "成功提示、两处文案、隐藏最近任务",
+        open = advancedNotice,
+        onToggle = { advancedNotice = !advancedNotice },
+    ) {
+        ToggleLine(
+            "跳过成功时轻提示",
+            "成功点击后弹一条短提示；观察模式只识别不点击，也不弹提示",
+            skipToast,
+        ) { skipToast = it; prefs.skipToast = it }
+        LongPressLine(
+            title = "提示语文案",
+            value = if (toastText.isBlank()) AppPrefs.DEFAULT_SKIP_TOAST else toastText,
+            hint = "长按此行修改（最多 40 字）",
+            onLongClick = { toastInput = toastText; showToastEdit = true },
+            onHintTap = { message = "长按这一行即可修改提示语" },
+        )
+        LongPressLine(
+            title = "保活通知文案",
+            value = "${guardTitle.ifBlank { SkipGuardService.DEFAULT_TITLE }} · " +
+                guardText.ifBlank { SkipGuardService.DEFAULT_TEXT },
+            hint = "长按此行修改标题与正文；前台服务已在运行，无需另开开关",
+            onLongClick = {
+                guardTitleInput = guardTitle
+                guardTextInput = guardText
+                showGuardEdit = true
+            },
+            onHintTap = { message = "长按这一行即可修改保活通知文案" },
+        )
+        ToggleLine(
+            "隐藏最近任务卡片",
+            "在最近任务里不显示本应用；桌面图标、通知、前台服务与无障碍授权都不受影响",
+            hideRecents,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("高级", fontSize = 14.sp, color = ui.text, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(3.dp))
-                Note("手势点击 · 提示语 · 保活文案 · 附加动作 · 规则备份")
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(if (showAdvanced) "收起 ∧" else "展开 ∨", fontSize = 12.sp, color = ui.accent)
+            hideRecents = it
+            prefs.hideFromRecents = it
+            RecentsVisibility.apply(ctx, it)
         }
-        if (!showAdvanced) {
-            Spacer(Modifier.height(4.dp))
-            Note("默认折叠。展开后可逐项开关；两处文案长按对应行修改。")
-        } else {
-            Spacer(Modifier.height(8.dp))
-            AdvancedGroupLabel("识别与点击")
-            ToggleLine(
-                "手势点击兜底",
-                "控件自身点不动时，按坐标补一次手势点击；仍然走原来的广告判定与二次验证",
-                gestureFallback,
-            ) { gestureFallback = it; prefs.gestureFallback = it }
-            ToggleLine(
-                "按 id 直取跳过按钮",
-                "记住上次点中的控件 id，下次开屏直接定位它，不再遍历整棵节点树（约 110ms）；" +
-                    "取到的仍是真节点，判定与二次验证一步不少。异常时关掉即回到完整扫描",
-                fastPath,
-            ) { fastPath = it; prefs.skipFastPath = it }
-            ToggleLine(
-                "识别圆形倒计时按钮",
-                "开屏角落只有「3」「3s」的圆形跳过按钮，按内置强信号识别；不是自绘坐标点击",
-                roundCountdown,
-            ) { roundCountdown = it; prefs.roundCountdown = it }
 
-            AdvancedGroupLabel("提示与保活")
-            ToggleLine(
-                "跳过成功时轻提示",
-                "成功点击后弹一条短提示；观察模式只识别不点击，也不弹提示",
-                skipToast,
-            ) { skipToast = it; prefs.skipToast = it }
-            LongPressLine(
-                title = "提示语文案",
-                value = if (toastText.isBlank()) AppPrefs.DEFAULT_SKIP_TOAST else toastText,
-                hint = "长按此行修改（最多 40 字）",
-                onLongClick = { toastInput = toastText; showToastEdit = true },
-                onHintTap = { message = "长按这一行即可修改提示语" },
+        
+    }
+    Spacer(Modifier.height(12.dp))
+    FoldCard(
+        title = "附加动作与规则备份",
+        note = "附加动作默认全关 · 安装拦截会点系统界面 · 备份只含规则",
+        open = advancedExtra,
+        onToggle = { advancedExtra = !advancedExtra },
+    ) {
+        ToggleLine(
+            "自动关闭青少年模式弹窗",
+            "同屏出现「青少年模式」提示、且只有一个「我知道了 / 关闭」按钮时才点；不会点「开启」类按钮",
+            teenPopup,
+        ) { teenPopup = it; prefs.teenPopup = it }
+        ToggleLine(
+            "微信自动查看原图",
+            "只在微信图片预览页识别「查看原图」；按钮不在无障碍树里的版本，会按预览页结构在左下角兜底点一次并提示「已查看原图」。会消耗流量，按需开启",
+            wechatOriginal,
+        ) { wechatOriginal = it; prefs.wechatOriginal = it }
+        ToggleLine(
+            "发图时自动勾「原图」",
+            "只在微信的发图选择页动作：看到底部那颗「原图」复选框没勾就勾上，已勾就不动。发出的是原件、更清晰，但流量和存储也更大",
+            sendOriginal,
+        ) { sendOriginal = it; prefs.wechatSendOriginal = it }
+        ToggleLine(
+            "拦截安装弹窗",
+            "流氓 App 借应用商店的静默安装拉起确认框时，自动点「取消」。只认系统安装器，且同屏必须有「安装」按钮；你正常装 App 时也会被拦下，按需开启",
+            blockInstall,
+        ) { blockInstall = it; prefs.blockInstall = it }
+        ToggleLine(
+            "安装拦截测试模式",
+            "反复测同一个 APK 时，取消按钮会被「同一控件最多点 2 次」挡住。打开后不受这条上限限制，方便连测；只影响安装拦截，300ms 冷却仍在。测完记得关掉",
+            installTestMode,
+        ) { installTestMode = it; prefs.installTestMode = it }
+        Spacer(Modifier.height(4.dp))
+        Note("这几项点的不是广告，走独立通道，但仍复用二次验证、冷却与每窗口点击上限；观察模式和设为「不自动点击」的应用一律不执行。安装拦截会点系统界面，默认关闭。")
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ActionButton(
+                "导出规则",
+                { adExportLauncher.launch("timeleak-ad-rules.json") },
+                Modifier.weight(1f),
+                onCard = true,
             )
-            LongPressLine(
-                title = "保活通知文案",
-                value = "${guardTitle.ifBlank { SkipGuardService.DEFAULT_TITLE }} · " +
-                    guardText.ifBlank { SkipGuardService.DEFAULT_TEXT },
-                hint = "长按此行修改标题与正文；前台服务已在运行，无需另开开关",
-                onLongClick = {
-                    guardTitleInput = guardTitle
-                    guardTextInput = guardText
-                    showGuardEdit = true
-                },
-                onHintTap = { message = "长按这一行即可修改保活通知文案" },
+            ActionButton(
+                "导入规则",
+                { adImportLauncher.launch(arrayOf("application/json", "*/*")) },
+                Modifier.weight(1f),
+                onCard = true,
             )
-            ToggleLine(
-                "隐藏最近任务卡片",
-                "在最近任务里不显示本应用；桌面图标、通知、前台服务与无障碍授权都不受影响",
-                hideRecents,
-            ) {
-                hideRecents = it
-                prefs.hideFromRecents = it
-                RecentsVisibility.apply(ctx, it)
-            }
-
-            AdvancedGroupLabel("附加与备份（默认全关）")
-            ToggleLine(
-                "自动关闭青少年模式弹窗",
-                "同屏出现「青少年模式」提示、且只有一个「我知道了 / 关闭」按钮时才点；不会点「开启」类按钮",
-                teenPopup,
-            ) { teenPopup = it; prefs.teenPopup = it }
-            ToggleLine(
-                "微信自动查看原图",
-                "只在微信图片预览页识别「查看原图」；按钮不在无障碍树里的版本，会按预览页结构在左下角兜底点一次并提示「已查看原图」。会消耗流量，按需开启",
-                wechatOriginal,
-            ) { wechatOriginal = it; prefs.wechatOriginal = it }
-            ToggleLine(
-                "发图时自动勾「原图」",
-                "只在微信的发图选择页动作：看到底部那颗「原图」复选框没勾就勾上，已勾就不动。发出的是原件、更清晰，但流量和存储也更大",
-                sendOriginal,
-            ) { sendOriginal = it; prefs.wechatSendOriginal = it }
-            ToggleLine(
-                "拦截安装弹窗",
-                "流氓 App 借应用商店的静默安装拉起确认框时，自动点「取消」。只认系统安装器，且同屏必须有「安装」按钮；你正常装 App 时也会被拦下，按需开启",
-                blockInstall,
-            ) { blockInstall = it; prefs.blockInstall = it }
-            ToggleLine(
-                "安装拦截测试模式",
-                "反复测同一个 APK 时，取消按钮会被「同一控件最多点 2 次」挡住。打开后不受这条上限限制，方便连测；只影响安装拦截，300ms 冷却仍在。测完记得关掉",
-                installTestMode,
-            ) { installTestMode = it; prefs.installTestMode = it }
-            Spacer(Modifier.height(4.dp))
-            Note("这几项点的不是广告，走独立通道，但仍复用二次验证、冷却与每窗口点击上限；观察模式和设为「不自动点击」的应用一律不执行。安装拦截会点系统界面，默认关闭。")
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ActionButton(
-                    "导出规则",
-                    { adExportLauncher.launch("timeleak-ad-rules.json") },
-                    Modifier.weight(1f),
-                    onCard = true,
-                )
-                ActionButton(
-                    "导入规则",
-                    { adImportLauncher.launch(arrayOf("application/json", "*/*")) },
-                    Modifier.weight(1f),
-                    onCard = true,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Note("只含自定义规则正文与订阅地址，不含订阅缓存、应用策略、DNS 配置和任何记录。导入是替换：文件里没有的字段保留当前值；订阅正文请点上面的「立即更新」重新拉取。")
-            Spacer(Modifier.height(6.dp))
-            Note("开关改动会在下一次界面事件生效，不需要重启服务。")
         }
+        Spacer(Modifier.height(6.dp))
+        Note("只含自定义规则正文与订阅地址，不含订阅缓存、应用策略、DNS 配置和任何记录。导入是替换：文件里没有的字段保留当前值；订阅正文请点上面的「立即更新」重新拉取。")
+        Spacer(Modifier.height(6.dp))
+        Note("开关改动会在下一次界面事件生效，不需要重启服务。")
     }
     Spacer(Modifier.height(12.dp))
     Card {
