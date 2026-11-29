@@ -67,7 +67,8 @@ object FloodGuard {
         val it = map.entries.iterator()
         while (it.hasNext()) {
             val (_, v) = it.next()
-            if (now - v.windowStart > STALE_MS) it.remove()
+            // 冷却期的条目不能被清掉：清掉后计数归零，洪流正好绕过熔断。
+            if (v.throttledUntil <= now && now - v.windowStart > STALE_MS) it.remove()
         }
     }
 

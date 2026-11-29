@@ -122,8 +122,8 @@ object RunStats {
             val o = JSONObject(p.getString("sources", "{}") ?: "{}")
             o.keys().forEach { k -> sourcesMem[k] = o.optLong(k, 0L) }
         }
+        // 放行域名不再从磁盘恢复（隐私），只恢复当天累计数量用于界面展示上限判断。
         allowedMem.clear()
-        allowedMem.addAll(p.getStringSet("allowed_set", emptySet()) ?: emptySet())
         skipMem = p.getInt("skip", 0)
         observedMem = p.getInt("observed", 0)
         lastSkipMem = runCatching {
@@ -131,7 +131,7 @@ object RunStats {
             if (raw.isBlank()) null else {
                 val o = JSONObject(raw)
                 LastSkip(
-                    o.optLong("at", 0L), o.optString("pkg", ""), o.optString("rule", ""),
+                    0L, "", o.optString("rule", ""),
                     o.optString("level", ""), o.optString("kind", ""), o.optString("action", ""),
                     o.optInt("score", 0),
                 )
@@ -250,14 +250,16 @@ object RunStats {
         val o = JSONObject()
         sourcesMem.forEach { (k, v) -> o.put(k, v) }
         e.putString("sources", o.toString())
-        e.putStringSet("allowed_set", allowedMem)
+        // 隐私：不再落盘完整放行域名（原先最多 5000 个，可在备份里反推浏览行为）。
+        // 只保留数量；放行域名集合仍按天在内存里维护，重启后重新累计即可。
+        e.putInt("allowed_count", allowedMem.size)
         e.putInt("skip", skipMem)
         e.putInt("observed", observedMem)
+        // 最近一次跳过只落规则与判定摘要，不落时间戳、不落具体包名。
         lastSkipMem?.let {
             val j = JSONObject()
-            j.put("at", it.at); j.put("pkg", it.pkg); j.put("rule", it.rule)
-            j.put("level", it.level); j.put("kind", it.kind); j.put("action", it.action)
-            j.put("score", it.score)
+            j.put("rule", it.rule); j.put("level", it.level); j.put("kind", it.kind)
+            j.put("action", it.action); j.put("score", it.score)
             e.putString("last_skip", j.toString())
         } ?: e.remove("last_skip")
         e.apply()

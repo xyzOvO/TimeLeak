@@ -19,6 +19,11 @@ class BlocklistDnsHandler(
     private val onBlocked: (name: String, rule: String, source: RuleSource) -> Unit,
 ) : DnsHandler {
     override fun intercept(query: DnsWire.Query, raw: ByteArray): ByteArray? {
+        // 只对地址/加密类查询做拦截，TXT/MX/SPF 这类域名验证查询交上游，避免误伤。
+        when (query.qtype) {
+            1, 28, 65, 255 -> {} // A / AAAA / HTTPS / ANY
+            else -> return null
+        }
         val verdict = engine.decide(query.name) ?: return null
         onBlocked(query.name, verdict.rule, verdict.source)
         return DnsWire.nxDomain(raw, query)

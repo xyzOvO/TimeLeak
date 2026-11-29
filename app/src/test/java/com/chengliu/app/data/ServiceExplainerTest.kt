@@ -52,6 +52,16 @@ class ServiceExplainerTest {
     }
 
     @Test
+    fun guessExposesHintAndRandomness() {
+        val g = ServiceExplainer.guess("ads.example.com", "example.com")
+        assertEquals("ads", g.match)
+        assertEquals(false, g.random)
+        val r = ServiceExplainer.guess("3yx95kv3at.example.com", "example.com")
+        assertEquals(true, r.random)
+        assertEquals("", r.match)
+    }
+
+    @Test
     fun traceAlwaysSaysInferred() {
         val g = ServiceExplainer.guess("ads.example.com", "example.com")
         assertTrue(g.what.contains("推断"))

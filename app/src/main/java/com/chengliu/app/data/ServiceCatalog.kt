@@ -10,7 +10,7 @@ enum class ServiceKind(val label: String) {
     NONAD("争议拦截"),
     CDN("公共 CDN"),
     FAMILY("厂商域名族"),
-    OTHER("未收录"),
+    OTHER("未识别"),
 }
 
 /**

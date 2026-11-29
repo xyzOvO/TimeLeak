@@ -36,9 +36,9 @@ Two steps after install, or features won't work:
 | Feature | Description |
 |---|---|
 | **DNS only** | A VpnService redirects system DNS to local resolution; no full-traffic tunneling, minimal overhead |
-| **Local resolve + encrypted upstream** | Domain matching and resolution happen locally; encrypted upstream with ECS stripping by default; no query logs on disk |
+| **Local resolve + encrypted upstream** | Domain matching and resolution happen locally; encrypted DoH upstream by default with ECS stripping; full queried domains are never written to disk |
 | **Four built-in tiers** | Weak / Medium / Recommended / Strong ship inside the APK; switch in the "Filter Rules" page, no download needed. The default "Recommended" tier is Medium plus 1,220 curated ad/tracking subdomains, with shared CDNs excluded so normal assets are not caught |
-| **Anti-misfire allowlist** | Built-in allowlist always wins, so system probes / push domains aren't blocked by accident |
+| **Anti-misfire allowlist** | Built-in allowlist always wins and allowing a parent domain now covers its subdomains; frequently allowed domains are no longer falsely circuit-broken |
 | **Optional subscriptions** | Import public subscriptions (e.g. GKD official) as supplements — not required |
 | **Honest status** | When the service is off, VPN isn't granted, or rules are loading, the UI says why |
 
@@ -75,7 +75,7 @@ Two steps after install, or features won't work:
 | **Every "view original" gets tapped** | Browsing originals one by one in a chat used to stop after two clicks — the "at most two ads per splash window" session cap was being borrowed, and flipping images inside the app never starts a new session; the same control was also blacklisted for good after two hits. Extras now have their own budget: a new window restores it, the same button only counts as repeated within 1.5s, and the tap that opened the image delays the next scan by 450ms instead of dropping that round. A button recorded twice in the tree (text once, container description once) is merged into one target instead of being abandoned. v1.4.10 removes two harder blocks: extras no longer run behind per-app ad-policy gates (they are not ads), and with the switches on the traversal depth goes from 12 to 20 levels — the button often sits below the normal cutoff, which looked like "switch on, never clicked" |
 | **View-original fallback** | Some builds draw the button on a custom view, so its text never reaches accessibility; in that case one tap is dispatched at the bottom-left corner of the preview page and a “viewed original” toast appears |
 | **Send originals automatically** | Ticks the "original" box on the send-image picker so photos are not recompressed; leaves it alone when already ticked |
-| **Block log: filter and search** | The block log can be filtered by category (ads / analytics / attribution / telemetry / P2P bandwidth / public CDN / unclassified) and searched by domain or service name; expand any service to see every domain recorded for it, with "N blocks · M services · M domains" and per-category counts at the top. Domain retention went from "3 samples per service" to 40 per service and 3000 overall; when the cap is hit the page says domains were dropped instead of pretending to be complete |
+| **Block log: filter and search** | The block log can be filtered by category (ads / analytics / attribution / telemetry / P2P bandwidth / public CDN / unrecognized) and by recognition level (confirmed / inferred from name / unrecognized), and searched by domain, service name or matched rule; expand any service to see every domain recorded for it, with "N blocks · M services · M domains" and per-category counts at the top. Domain retention went from "3 samples per service" to 40 per service and 3000 overall; when the cap is hit the page says domains were dropped instead of pretending to be complete |
 | **Remembered target** | Up to 64 control ids whose click was verified go into an LRU; next launch the node is fetched by id instead of walking the whole tree (measured 120~160ms → 7~20ms). The fetched node still faces every score, gate and re-verification; if the remembered id was just blacklisted, it falls back to a full scan |
 | **Fake-button veto** | A candidate that isn't clickable itself, whose only clickable ancestor covers more than half the screen, is rejected outright as a fake button inside a full-screen ad hot zone. Such targets score high, so subtracting points is not enough |
 | **Candidate ranking** | With several candidates on one screen the order is "clickable itself > smaller area > closer to a screen corner", replacing the old "take the first one the walk happens to hit" |
@@ -137,11 +137,11 @@ The block log does more than list domains — it explains who owns each one, wha
 | Manually verified | Common ad / analytics services, with company and purpose | Public documentation; each card shows its own "Source" line |
 | Vendor domain families | Subdomains under registrable domains such as Tencent, Baidu, Alibaba and Microsoft | Registrable-domain ownership is public; per-subdomain purpose is marked "not individually verified" |
 | Upstream dispute labels | PCDN, in-app encrypted DNS and carrier auto-login from anti-AD `discretion/` | Upstream lists. These are **not ads** — the card explains the real reason and the possible side effects |
-| Name / shape inference | Random-looking domains, or names containing `ad` / `stat` / `log` | Pure string matching, explicitly labelled "inferred, unverified"; no company is invented |
+| Name / shape inference | Random-looking domains, or names containing `ad` / `stat` / `log` | Pure string matching; cards now show "inferred from name" / "unrecognized" plus the matched hint, no company is invented |
 
 The per-category counts and the search filter are computed by one shared module (`BlockDigest`), so the page never recomputes the stats itself. Domains recorded are the **full blocked domain** — up to 40 per service and 3000 overall; when the cap is hit the page marks that earlier domains were dropped, while the counts stay accurate.
 
-Switching tiers, toggling built-in rules or refreshing subscriptions syncs the "From" line on cards and the "currently active rules" note at the bottom. Existing cards keep the list that was active when they were hit rather than claiming a source that was never in effect. No lookup ever leaves the device: nothing is uploaded, and no query history is sent anywhere.
+Every card also lists the "Matched rule" and its hint, grouped by recognition level. Switching tiers, toggling built-in rules or refreshing subscriptions syncs the "From" line on cards and the "currently active rules" note at the bottom. Existing cards keep the list that was active when they were hit rather than claiming a source that was never in effect. No lookup ever leaves the device: nothing is uploaded, and no query history is sent anywhere.
 
 > Maintainers: after updating rules or subscriptions, re-run the explanation generator so descriptions follow the new rule set:
 > `python tools/explain/build_catalog.py` (add `--offline` to use only cached upstream lists).
@@ -157,7 +157,7 @@ Switching tiers, toggling built-in rules or refreshing subscriptions syncs the "
 
 The Overview page shows eight metrics: ads blocked today, DNS queries today, splash skips, DNS blocks, current running state, most recent skip, allowed domains, and rule-hit sources. All counters are bucketed per calendar day and reset automatically.
 
-> Wording: in a DNS-only architecture "ads blocked today" and "DNS blocks" are the same number (every query answered locally with NXDOMAIN). "Allowed domains" counts **distinct domains explicitly matched by an allow rule**, capped at 5000. The most recent skip stores only time, package, rule and verdict — never the button text.
+> Wording: in a DNS-only architecture "ads blocked today" and "DNS blocks" are the same number (every query answered locally with NXDOMAIN). "Allowed domains" counts **distinct domains matched by an allow rule** but does not store those domains. The most recent skip stores only a verdict summary — never the time, package or button text.
 
 Self-check covers eight items: VPN permission, DNS service, accessibility permission, accessibility service liveness, battery optimization, rule loading, subscription updates, and a DNS connectivity test. Each failure offers the matching fix: re-authorize, try service recovery, open system settings, re-enable the service, disable battery optimization, show the load error, show the failure reason, or run the resolver test.
 

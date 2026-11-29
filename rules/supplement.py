@@ -52,9 +52,19 @@ excepts = [l for l in medium_lines if l.startswith("@@")]
 
 
 def norm(host):
-    """与 RuleParser.normalizeDomain 对齐：只留小写主机名，用来算真实去重条数。"""
+    """与 RuleParser.normalizeDomain 对齐：保留 * 通配，不再剥掉 *. 前缀。"""
     h = host.strip().lower().strip(".")
-    return h if len(h) >= 3 and "." in h else ""
+    if h.startswith("*."):
+        pass  # 前缀通配是合法规则，保留标记
+    if len(h) < 3 or "." not in h:
+        return ""
+    if any(c in h for c in "/:= $"):
+        return ""
+    if not all(c.isalnum() or c in ".-_*" for c in h):
+        return ""
+    if all(c.isdigit() or c == "." for c in h):
+        return ""
+    return h
 
 
 medium_hosts = {norm(re.match(r"^\|\|([^\^/]+)", l).group(1)) for l in medium_rules
@@ -83,6 +93,16 @@ with open(OUT_RECO, "w", encoding="utf-8", newline="\n") as f:
             continue
         seen.add(line)
         f.write(line + "\n")
+
+# 防漂移：按 RuleParser 口径复算，文件头 !Rules 必须等于实际生效的拦截条数
+parsed_block = set()
+for line in medium_rules + ["||%s^" % h for h in picked]:
+    m = re.match(r"^\|\|([^\^/]+)", line)
+    if m:
+        d = norm(m.group(1))
+        if d:
+            parsed_block.add(d)
+assert len(parsed_block) == total, ("header drift", len(parsed_block), total)
 
 print("medium rules", len(medium_rules), "medium hosts", len(medium_hosts), "exceptions", len(excepts))
 print("strong", len(strong), "extra", len(extra), "picked", len(picked))

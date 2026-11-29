@@ -9,12 +9,14 @@ fun normalizeDomain(raw: String): String? {
     if (s.startsWith("||")) s = s.removePrefix("||")
     if (s.endsWith("^")) s = s.dropLast(1)
     s = s.trimEnd('.').trim()
-    while (s.startsWith("*.")) s = s.removePrefix("*.")
     s = s.trimStart('.')
     if (s.length < 3 || s.length > 253) return null
     if (!s.contains('.')) return null
-    if (s.contains('/') || s.contains(':') || s.contains(' ') || s.contains('=')) return null
-    if (!s.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }) return null
+    if (s.contains('/') || s.contains(':') || s.contains(' ') || s.contains('=') || s.contains('$')) return null
+    // 通配：允许 * 作为标签片段（如 ad-*.com、profile*.se.360.cn、*.mmstat.com），
+    // 但不再在这里剥掉 *. ——那会把「仅子域」放大成「含主域+所有兄弟域」。
+    // 真正的匹配交给 Rules 里的 prefixWildcard / wildcard 正则。
+    if (!s.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' || it == '*' }) return null
     // 纯 IP 不当域名规则
     if (s.all { it.isDigit() || it == '.' }) return null
     return s
@@ -134,10 +136,17 @@ class RuleEngine {
         val custom: Set<String>,
         val subscription: Set<String>,
         val allowed: Set<String>,
+        /** `*.foo.com` 只匹配子域，不匹配 foo.com 本身。 */
+        val prefixWildcard: Set<String>,
+        /** 含中间/后缀 * 的规则，编译成正则（危险但必需，否则静默丢规则）。 */
+        val wildcardBlock: List<Pair<Regex, RuleSource>>,
+        val wildcardAllow: List<Regex>,
+        /** `*.foo.com` 形式的放行规则；必须与拦截前缀分开，否则拦截前缀会被误当成放行。 */
+        val allowPrefix: Set<String>,
     )
 
     @Volatile
-    private var snapshot = Rules(emptySet(), emptySet(), emptySet(), emptySet())
+    private var snapshot = Rules(emptySet(), emptySet(), emptySet(), emptySet(), emptySet(), emptyList(), emptyList(), emptySet())
 
     fun replace(
         builtinDomains: Collection<String>,
@@ -145,29 +154,83 @@ class RuleEngine {
         subscriptionDomains: Collection<String>,
         allowlist: Collection<String>,
     ) {
+        fun norm(c: Collection<String>) = c.mapNotNull { normalizeDomain(it) }.toHashSet()
+        val b = norm(builtinDomains)
+        val c = norm(customDomains)
+        val sub = norm(subscriptionDomains)
+        val allow = norm(allowlist)
+        // 从所有集合里抽出通配规则：*. 前缀单独存，其余编译成正则。
+        val prefix = HashSet<String>()
+        val wBlock = ArrayList<Pair<Regex, RuleSource>>()
+        for ((set, src) in listOf(b to RuleSource.BUILTIN, c to RuleSource.CUSTOM, sub to RuleSource.SUBSCRIPTION)) {
+            for (d in set) {
+                if (d.startsWith("*.")) { prefix.add(d.substring(2)); continue }
+                if (d.contains('*')) wBlock.add(wildcardRegex(d) to src)
+            }
+        }
+        val wAllow = ArrayList<Regex>()
+        val allowPrefix = HashSet<String>()
+        for (d in allow) {
+            if (d.startsWith("*.")) { allowPrefix.add(d.substring(2)); continue }
+            if (d.contains('*')) wAllow.add(wildcardRegex(d))
+        }
         snapshot = Rules(
-            builtinDomains.mapNotNull { normalizeDomain(it) }.toHashSet(),
-            customDomains.mapNotNull { normalizeDomain(it) }.toHashSet(),
-            subscriptionDomains.mapNotNull { normalizeDomain(it) }.toHashSet(),
-            allowlist.mapNotNull { normalizeDomain(it) }.toHashSet(),
+            b.filterNot { it.startsWith("*.") || it.contains('*') }.toHashSet(),
+            c.filterNot { it.startsWith("*.") || it.contains('*') }.toHashSet(),
+            sub.filterNot { it.startsWith("*.") || it.contains('*') }.toHashSet(),
+            allow.filterNot { it.startsWith("*.") || it.contains('*') }.toHashSet(),
+            prefix, wBlock, wAllow, allowPrefix,
         )
+    }
+
+    /** 把含 * 的域名编译成锚定正则：* -> 任意字符，其余点号转义。 */
+    private fun wildcardRegex(pattern: String): Regex {
+        val sb = StringBuilder("^")
+        for (ch in pattern) sb.append(if (ch == '*') ".*" else Regex.escape(ch.toString()))
+        sb.append('$')
+        return Regex(sb.toString(), RegexOption.IGNORE_CASE)
+    }
+
+    /** 放行链：精确 / 前缀通配 / 正则通配，全程优先于拦截。 */
+    private fun allowedBy(s: Rules, d: String): Boolean {
+        var cursor: String? = d
+        while (cursor != null) {
+            if (s.allowed.contains(cursor)) return true
+            val cur = cursor
+            if (s.allowPrefix.any { cur != it && cur.endsWith(".$it") }) return true
+            val dot = cur.indexOf('.')
+            if (dot < 0) break
+            val next = cursor.substring(dot + 1)
+            if (!next.contains('.')) break
+            cursor = next
+        }
+        return s.wildcardAllow.any { it.matches(d) }
     }
 
     fun decide(name: String): Verdict? {
         val s = snapshot
         val d = normalizeDomain(name) ?: return null
+        // 放行全程优先且具传递性：放行 example.com 后 ads.example.com 也放行。
+        if (allowedBy(s, d)) return null
         var cursor: String? = d
         while (cursor != null) {
-            if (s.allowed.contains(cursor)) return null
             if (s.builtin.contains(cursor)) return Verdict(cursor, RuleSource.BUILTIN)
             if (s.custom.contains(cursor)) return Verdict(cursor, RuleSource.CUSTOM)
             if (s.subscription.contains(cursor)) return Verdict(cursor, RuleSource.SUBSCRIPTION)
+            // *.foo.com 只命中子域，不命中 foo.com 本身
+            if (cursor.length < d.length && s.prefixWildcard.contains(cursor)) {
+                return Verdict("*.$cursor", RuleSource.BUILTIN)
+            }
             val dot = cursor.indexOf('.')
             if (dot < 0) break
             val next = cursor.substring(dot + 1)
             // 别把 com / cn / net 这种公共后缀当规则
             if (!next.contains('.')) break
             cursor = next
+        }
+        // 中间/后缀通配规则
+        for ((rx, src) in s.wildcardBlock) {
+            if (rx.matches(d)) return Verdict(d, src)
         }
         return null
     }
@@ -182,16 +245,7 @@ class RuleEngine {
     fun isAllowed(name: String): Boolean {
         val s = snapshot
         val d = normalizeDomain(name) ?: return false
-        var cursor: String? = d
-        while (cursor != null) {
-            if (s.allowed.contains(cursor)) return true
-            val dot = cursor.indexOf('.')
-            if (dot < 0) break
-            val next = cursor.substring(dot + 1)
-            if (!next.contains('.')) break
-            cursor = next
-        }
-        return false
+        return allowedBy(s, d)
     }
 
     fun count(): Int = snapshot.let { it.builtin.size + it.custom.size + it.subscription.size }

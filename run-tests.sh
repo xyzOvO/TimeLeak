@@ -38,6 +38,7 @@ TEST_CLASSES=(
   com.chengliu.app.core.DnsWireTest
   com.chengliu.app.core.IpWireTest
   com.chengliu.app.core.RuleEngineTest
+  com.chengliu.app.core.RuleAssetTest
   com.chengliu.app.core.CaptureRoutesTest
   com.chengliu.app.core.Json5Test
   com.chengliu.app.core.FloodGuardTest

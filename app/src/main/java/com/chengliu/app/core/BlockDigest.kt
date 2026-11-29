@@ -8,6 +8,13 @@ import com.chengliu.app.data.ServiceKind
  * 页面只负责把结果画出来，统计口径全在这里。这样「按分类看次数」「搜域名」
  * 这类会被人拿来当证据的东西，只有一份实现，页面和以后的导出不会算出两个数。
  */
+/** 一条拦截记录的识别程度：归属已确认 / 只按词根推断 / 完全未识别。 */
+enum class Recognition(val label: String) {
+    CONFIRMED("已确认归属"),
+    INFERRED("按词根推断"),
+    UNKNOWN("未识别"),
+}
+
 object BlockDigest {
 
     /** 分类汇总：total 是拦截次数，services / domains 是去重后的条目数。 */
@@ -16,6 +23,7 @@ object BlockDigest {
         val services: Int,
         val domains: Int,
         val byKind: List<Pair<ServiceKind, Long>>,
+        val byRecognition: List<Pair<Recognition, Long>>,
     )
 
     fun summarize(hits: List<BlockHit>): Summary {
@@ -30,6 +38,9 @@ object BlockDigest {
             services = hits.size,
             domains = domainCount(hits),
             byKind = byKind,
+            byRecognition = Recognition.values().associateWith { r ->
+                hits.filter { it.recognition == r }.sumOf { it.count }
+            }.filter { it.value > 0L }.toList(),
         )
     }
 
@@ -52,6 +63,8 @@ object BlockDigest {
         name.lowercase().contains(q) ||
             owner.lowercase().contains(q) ||
             key.lowercase().contains(q) ||
+            rule.lowercase().contains(q) ||
+            match.lowercase().contains(q) ||
             domains.any { it.lowercase().contains(q) }
 
     /** 卡片上「域名」那一行的短标签，避免在 UI 里各写一份。 */

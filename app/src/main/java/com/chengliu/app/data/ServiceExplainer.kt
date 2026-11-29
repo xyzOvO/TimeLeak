@@ -17,6 +17,10 @@ object ServiceExplainer {
         val kind: ServiceKind,
         val what: String,
         val why: String,
+        /** 命中的词根；空表示没按词根推断出来 */
+        val match: String = "",
+        /** 是否随机串形态 */
+        val random: Boolean = false,
     )
 
     // 顺序即优先级：归因最具体，广告最泛。短词（<=3）要求整段相等，
@@ -91,7 +95,7 @@ object ServiceExplainer {
         }
         val why = "名单把它列为需要拦截的地址（具体到哪份名单，见卡片里的「命中时来自」）。" +
             "若它其实是正常服务，可把域名加入放行名单；这里的说明只是按名称与形态判断，不代表确认过它的实际行为。"
-        return Guess(shown, "按名称推断", kind, what, why)
+        return Guess(shown, "按名称推断", kind, what, why, hit, looksRandom(shown))
     }
 
     /**

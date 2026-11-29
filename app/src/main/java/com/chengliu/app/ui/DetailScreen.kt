@@ -71,6 +71,7 @@ import com.chengliu.app.core.SkipAdState
 import com.chengliu.app.core.SkipGuardService
 import com.chengliu.app.core.SkipPolicyStore
 import com.chengliu.app.core.BlockDigest
+import com.chengliu.app.core.Recognition
 import com.chengliu.app.core.BlockLog
 import com.chengliu.app.core.SourceInfo
 import com.chengliu.app.core.CapturePlan
@@ -588,14 +589,17 @@ private fun BlockLogPage(
     val summary by BlockLog.summary.collectAsState()
     var query by remember { mutableStateOf("") }
     var kindFilter by remember { mutableStateOf<ServiceKind?>(null) }
+    var recogFilter by remember { mutableStateOf<Recognition?>(null) }
     var expandedKey by remember { mutableStateOf("") }
     // 过滤与排序都走 BlockDigest，页面不自己算一遍，免得和统计口径对不上
-    val ranked = remember(hits, query, kindFilter) {
-        BlockDigest.search(hits, query, kindFilter).sortedByDescending { it.count }
+    val ranked = remember(hits, query, kindFilter, recogFilter) {
+        BlockDigest.search(hits, query, kindFilter)
+            .filter { recogFilter == null || it.recognition == recogFilter }
+            .sortedByDescending { it.count }
     }
     val shown = ranked.take(BlockLog.MAX_SHOWN)
     val kindCounts = summary.byKind
-    val filtering = query.isNotBlank() || kindFilter != null
+    val filtering = query.isNotBlank() || kindFilter != null || recogFilter != null
 
     Card {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -725,6 +729,33 @@ private fun BlockLogPage(
                 )
             }
         }
+        Spacer(Modifier.height(6.dp))
+        Text("识别度", fontSize = 10.sp, color = ui.sub, modifier = Modifier.padding(start = 4.dp))
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val chips = listOf<Recognition?>(null) + Recognition.values().toList()
+            chips.forEach { recog ->
+                val on = recogFilter == recog
+                val label = if (recog == null) "全部" else {
+                    val n = summary.byRecognition.firstOrNull { it.first == recog }?.second ?: 0L
+                    "${recog.label} ${fmt(n)}"
+                }
+                Text(
+                    label,
+                    fontSize = 11.sp,
+                    color = if (on) ui.onAccent else ui.sub,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (on) ui.accent else ui.line)
+                        .clickable { recogFilter = if (on) null else recog }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
         if (BlockLog.capped) {
             Spacer(Modifier.height(6.dp))
             Note("域名记录已达到上限，更早的域名被丢弃；次数统计不受影响。", ui.warn)
@@ -813,7 +844,7 @@ private fun ServiceCard(
                 }
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "${hit.owner} · ${hit.kind.label}",
+                    "${hit.owner} · ${hit.kind.label} · ${hit.recognition.label}",
                     fontSize = 10.sp,
                     color = ui.sub,
                     maxLines = 1,
@@ -823,10 +854,12 @@ private fun ServiceCard(
                 LabeledLine("它做什么", hit.what, ui.text.copy(alpha = 0.9f))
                 Spacer(Modifier.height(7.dp))
                 LabeledLine("命中时来自", hit.origin, ui.sub.copy(alpha = 0.9f))
-                if (hit.evidence.isNotEmpty()) {
+                if (hit.rule.isNotEmpty()) {
                     Spacer(Modifier.height(7.dp))
-                    LabeledLine("资料依据", hit.evidence, ui.sub.copy(alpha = 0.9f))
+                    LabeledLine("命中规则", hit.rule, ui.sub.copy(alpha = 0.9f))
                 }
+                Spacer(Modifier.height(7.dp))
+                LabeledLine("资料依据", hit.evidence, ui.sub.copy(alpha = 0.9f))
                 Spacer(Modifier.height(7.dp))
                 Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
                     Box(
@@ -1078,7 +1111,7 @@ private fun UpstreamPage(
         Spacer(Modifier.height(12.dp))
     }
     Card {
-        Note("只有没被规则拦下的查询才会转发给上游。上游由你选择，本应用不预设、不代理、不上传任何查询内容。")
+        Note("只有没被规则拦下的查询才会转发给上游。默认使用内置的加密 DoH 上游，未被拦截的查询会以 DNS 报文发送到那里；上游由你选择，本应用不代理、不保留、不上传查询内容。")
     }
 }
 
@@ -1130,6 +1163,7 @@ private fun ShieldPage(
         StatLine(
             title = "明文引导",
             value = when {
+                !leakGuard && mode != "doh" -> "当前是明文上游，无需引导；查询以明文发出"
                 dohHost.isEmpty() -> "DoH 地址无效，转发会直接失败"
                 known -> "不需要，内置了该地址的 IP，连接全程无明文查询"
                 else -> "需要一次明文解析，这一项在当前地址上无法消除"
@@ -1171,7 +1205,7 @@ private fun ShieldPage(
         )
         ToggleLine(
             "剥离 ECS",
-            "转发前删掉 EDNS Client Subnet，上游无法把你的位置还原到区县。",
+            "转发前删掉 DNS 报文里的 ECS 选项；上游仍能看到你的出口 IP。",
             stripEcs,
             onStripEcs,
         )
@@ -1476,14 +1510,14 @@ private fun SubsPage(
 private fun AboutPage(onClear: () -> Unit, onCheckUpdate: () -> Unit) {
     Card {
         SectionLabel("隐私")
-        Note("查询过的域名不写入磁盘、不上传、不进系统日志。")
+        Note("拦截与放行的域名只留在内存里，退出应用即清空，不上传、不进系统日志。")
         Spacer(Modifier.height(8.dp))
         Note(
             "「拦截记录」里的服务名和域名只在内存里保留，最多 ${BlockLog.LIMIT} 个服务、合计 ${BlockLog.DOMAIN_TOTAL_LIMIT} 个域名，" +
                 "退出应用即清空，可以在那一页关掉或随时清空。",
         )
         Spacer(Modifier.height(8.dp))
-        Note("落盘的只有「今日查询数 / 今日拦截数 / 绕过接管数」三个整数，跨天自动归零。")
+        Note("磁盘上只保留今日计数、放行域名数量与最近一次的判定摘要，不保存完整域名和包名，跨天自动归零。")
         Spacer(Modifier.height(8.dp))
         Note("无账号、无统计 SDK、无崩溃上报、无推送、无后台数据同步。")
         Spacer(Modifier.height(14.dp))

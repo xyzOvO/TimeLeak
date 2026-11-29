@@ -20,6 +20,9 @@ class BlockDigestTest {
         domains: List<String> = emptyList(),
         count: Long = 1,
         key: String = "svc:$name",
+        recognition: Recognition = Recognition.CONFIRMED,
+        rule: String = "example.com",
+        match: String = "",
     ) = BlockHit(
         key = key,
         name = name,
@@ -32,7 +35,32 @@ class BlockDigestTest {
         lastAt = 0L,
         source = RuleSource.BUILTIN,
         origin = "内置规则",
+        rule = rule,
+        recognition = recognition,
+        match = match,
     )
+
+    @Test
+    fun summarizeByRecognition() {
+        val hits = listOf(
+            hit("A", recognition = Recognition.CONFIRMED, count = 5),
+            hit("B", recognition = Recognition.INFERRED, count = 3),
+            hit("C", recognition = Recognition.UNKNOWN, count = 2),
+        )
+        val s = BlockDigest.summarize(hits)
+        assertEquals(
+            listOf(Recognition.CONFIRMED to 5L, Recognition.INFERRED to 3L, Recognition.UNKNOWN to 2L),
+            s.byRecognition,
+        )
+    }
+
+    @Test
+    fun searchMatchesRuleAndMatch() {
+        val a = hit("A", rule = "||ads.track.com^")
+        val b = hit("B", match = "beacon")
+        assertEquals(a, BlockDigest.search(listOf(a, b), "ads.track").single())
+        assertEquals(b, BlockDigest.search(listOf(a, b), "beacon").single())
+    }
 
     @Test
     fun summarizeCountsByKind() {

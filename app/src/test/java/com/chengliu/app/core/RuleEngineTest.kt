@@ -56,6 +56,47 @@ class RuleEngineTest {
     }
 
     @Test
+    fun prefixWildcardMatchesOnlySubdomains() {
+        val e = RuleEngine()
+        e.replace(listOf("*.mmstat.com"), emptyList(), emptyList(), emptyList())
+        // 子域命中；主域与无关域不能命中——旧实现剥掉 *. 会把主域也拦掉
+        assertNotNull(e.decide("a.mmstat.com"))
+        assertNull(e.decide("mmstat.com"))
+        assertNull(e.decide("other.com"))
+    }
+
+    @Test
+    fun embeddedWildcardRulesAreKept() {
+        val e = RuleEngine()
+        e.replace(listOf("adserver.*", "ad-*.com", "log.*.hunantv.com"), emptyList(), emptyList(), emptyList())
+        // 旧实现字符集不含 *，这三条会被静默丢弃
+        assertNotNull(e.decide("adserver.tracker.cn"))
+        assertNotNull(e.decide("ad-foo.com"))
+        assertNotNull(e.decide("log.xyz.hunantv.com"))
+        assertNull(e.decide("normal.example.com"))
+    }
+
+    @Test
+    fun wildcardAllowlistWinsOverBlock() {
+        val e = RuleEngine()
+        e.replace(listOf("360.cn"), emptyList(), emptyList(), listOf("profile*.se.360.cn", "tongji.*kuwo.cn"))
+        assertNull(e.decide("profileabc.se.360.cn"))
+        assertNull(e.decide("tongji.xyz.kuwo.cn"))
+        // 没有命中放行通配的子域仍然按拦截走
+        assertNotNull(e.decide("ads.se.360.cn"))
+    }
+
+    @Test
+    fun allowlistIsTransitiveToSubdomains() {
+        val e = RuleEngine()
+        e.replace(listOf("example.com"), emptyList(), emptyList(), listOf("good.example.com"))
+        // UI 承诺「放行始终优先于拦截」：放行父域后子域也必须放行
+        assertNull(e.decide("ads.good.example.com"))
+        assertNull(e.decide("deep.nested.good.example.com"))
+        assertTrue(e.isAllowed("ads.good.example.com"))
+    }
+
+    @Test
     fun sourceIsReportedCorrectly() {
         val e = RuleEngine()
         e.replace(listOf("builtin.example"), listOf("custom.example"), listOf("sub.example"), emptyList())

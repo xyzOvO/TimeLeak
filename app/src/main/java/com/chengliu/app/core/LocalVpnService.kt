@@ -369,10 +369,8 @@ class LocalVpnService : VpnService() {
             emptyReads = 0
             if (BuildConfig.DEBUG && seen < 20) {
                 seen++
-                val head = (0 until minOf(40, n)).joinToString("") {
-                    "%02x".format(buf[it].toInt() and 0xFF)
-                }
-                Log.d(TAG, "读到包 n=$n 头=$head")
+                // 不打印包内容的十六进制：DNS 查询里带域名，调试日志也会留下可反推的行为痕迹。
+                Log.d(TAG, "读到包 n=$n")
             }
             val packet = buf.copyOf(n)
             try {
@@ -438,7 +436,8 @@ class LocalVpnService : VpnService() {
         // 单域名洪流防护：任意域名每秒查询超阈值就暂停转发、改回 SERVFAIL，
         // 让客户端立刻失败退避，避免个别 SDK 的重试风暴把上游线程池和 CPU 打爆。
         // 这是 v1.3.4「放行友盟」的通用版——不再需要为每个抽风的 SDK 单独加白名单。
-        if (q != null && !bootstrap && !FloodGuard.admit(q.name)) {
+        // 放行域不参与熔断：心跳/保活类正常高频查询不该被当成风暴误伤。
+        if (q != null && !bootstrap && !engine.isAllowed(q.name) && !FloodGuard.admit(q.name)) {
             Counters.add(throttled = 1L)
             return servfailFor(raw)
         }

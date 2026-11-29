@@ -26,6 +26,12 @@ data class BlockHit(
     val origin: String,
     /** 归属说明的公开依据；空表示按形态推断，没有归属资料。 */
     val evidence: String = "",
+    /** 命中的那条规则（通常是父域），让用户看清「为什么拦」 */
+    val rule: String = "",
+    /** 识别程度：已确认归属 / 按词根推断 / 未识别 */
+    val recognition: Recognition = Recognition.CONFIRMED,
+    /** 命中的词根（仅推断层有） */
+    val match: String = "",
 ) {
     val domainText: String
         get() = when (domains.size) {
@@ -189,6 +195,9 @@ object BlockLog {
                 source = it.source,
                 origin = it.origin,
                 evidence = d.evidence,
+                rule = it.rule,
+                recognition = d.recognition,
+                match = d.match,
             )
         }.sortedByDescending { it.lastAt }
         _hits.value = list
@@ -202,6 +211,8 @@ object BlockLog {
         val what: String,
         val why: String,
         val evidence: String,
+        val recognition: Recognition,
+        val match: String,
     )
 
     /**
@@ -211,9 +222,12 @@ object BlockLog {
     private fun describe(queryName: String, rule: String): Desc {
         val info = ServiceCatalog.lookup(queryName) ?: ServiceCatalog.lookup(rule)
         if (info != null) {
-            return Desc(info.name, info.owner, info.kind, info.what, info.why, info.evidence)
+            return Desc(info.name, info.owner, info.kind, info.what, info.why, info.evidence,
+                Recognition.CONFIRMED, "")
         }
         val g = ServiceExplainer.guess(queryName, rule)
-        return Desc(g.name, g.owner, g.kind, g.what, g.why, "")
+        val level = if (g.kind != ServiceKind.OTHER) Recognition.INFERRED else Recognition.UNKNOWN
+        return Desc(g.name, g.owner, g.kind, g.what, g.why,
+            "按域名形态推断，没有可核实的公开归属依据", level, g.match)
     }
 }

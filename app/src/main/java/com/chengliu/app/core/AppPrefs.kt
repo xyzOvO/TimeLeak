@@ -65,7 +65,8 @@ class AppPrefs(ctx: Context) {
 
     /** system = 系统探测；ip = 用户指定 IP；doh = 加密上游 */
     var upstreamMode: String
-        get() = sp.getString(KEY_MODE, "system") ?: "system"
+        // 默认走加密 DoH：即使日后关掉防泄露模式，也不会静默退回明文。
+        get() = sp.getString(KEY_MODE, "doh") ?: "doh"
         set(v) = sp.edit().putString(KEY_MODE, v).apply()
 
     /** 开启后忽略上面的模式，一律走 DoH；连不上就失败，不回退明文。 */
