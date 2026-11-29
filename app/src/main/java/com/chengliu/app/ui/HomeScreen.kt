@@ -57,8 +57,9 @@ fun HomeScreen(
     // （改回自动后警告不消失、或改成严格后不出现）。按页面的刷新节奏重读。
     val privateDns by produceState(initialValue = privateDnsMode(ctx)) {
         while (true) {
-            delay(2000L)
-            value = privateDnsMode(ctx)
+            delay(5_000L)
+            val m = privateDnsMode(ctx)
+            if (value != m) value = m // 值没变就不写，省掉无谓重组
         }
     }
     val latest = recent.maxByOrNull { it.lastAt }

@@ -163,11 +163,13 @@ fun OverviewPage() {
     val a11y = HealthChecker.accessibilityEnabled(ctx)
     val prefs = remember { AppPrefs(ctx) }
 
-    // Counters 与 RunStats 是两个 StateFlow，定时把前者汇总进后者，页面才不会停在上一次读数。
+    // RunStats 的计数变化由 onBlocked / onSkip 自己 publish；这里只留一个低频兜底，
+    // 覆盖「跨天且一整天零流量」时统计日期不刷新。原来每 2 秒强制 refresh 会凭空
+    // 造出一份全新 Snapshot 触发整页重组，没有数据变化时纯属空转。
     LaunchedEffect(Unit) {
         while (true) {
+            delay(60_000L)
             RunStats.refresh()
-            delay(2000L)
         }
     }
     Column(Modifier.fillMaxWidth()) {
@@ -286,7 +288,9 @@ fun HealthPage() {
         while (true) {
             items = HealthChecker.check(ctx, dnsResult)
             budgetTick++
-            delay(2000L)
+            // 健康状态以分钟 / 天为单位变化，且 check() 含 VpnService.prepare 与
+            // 多次 Settings.Secure 跨进程查询；2 秒一轮纯属浪费，10 秒兜底足够。
+            delay(10_000L)
         }
     }
 

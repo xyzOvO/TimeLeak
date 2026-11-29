@@ -68,6 +68,10 @@ object Counters {
     @Volatile
     private var pendingEmit: Boolean = false
 
+    /** 自上次落盘以来内存计数是否变过；没变就跳过 5 秒一次的无效 SP 事务。 */
+    @Volatile
+    private var dirty = false
+
     private val flusher = Executors.newSingleThreadScheduledExecutor { r ->
         val t = Thread(r, "chengliu-counters-flush")
         t.isDaemon = true
@@ -124,6 +128,7 @@ object Counters {
         if (blocked != 0L) bMem.addAndGet(blocked)
         if (bypass != 0L) rMem.addAndGet(bypass)
         if (throttled != 0L) tMem.addAndGet(throttled)
+        if ((queries or blocked or bypass or throttled) != 0L) dirty = true
         publish()
     }
 
@@ -163,24 +168,29 @@ object Counters {
     @Synchronized
     private fun rollDay(day: Long) {
         if (day == memEpochDay) return
-        flushLocked()
+        flushLocked(force = true) // 先把旧的一天真正落盘，再清零
         memEpochDay = day
         qMem.set(0); bMem.set(0); rMem.set(0); tMem.set(0)
         emit()
+        dirty = true // 新一天的 day 标记要落盘
     }
 
     @Synchronized
-    private fun flushLocked() {
+    private fun flushLocked(force: Boolean = false) {
+        // 空闲时（VPN 开着但零 DNS 包）不再每 5 秒写一次值没变的 SharedPreferences。
+        // 定时器走 force=false 只看 dirty；退出 / 跨天 / 清零走 force=true 强制落盘。
+        if (!dirty && !force) return
         val p = sp ?: return
         val day = if (memEpochDay > 0) memEpochDay else currentEpochDay()
         p.edit().putString("day", LocalDate.ofEpochDay(day).toString())
             .putLong("q", qMem.get()).putLong("b", bMem.get())
             .putLong("r", rMem.get()).putLong("t", tMem.get())
             .apply()
+        dirty = false
     }
 
     /** 进程退出前或切换时调用，把内存里的数字落盘，避免丢失。 */
-    fun flush() = flushLocked()
+    fun flush() = flushLocked(force = true)
 
     fun clear() {
         qMem.set(0); bMem.set(0); rMem.set(0); tMem.set(0)
@@ -188,6 +198,7 @@ object Counters {
         _today.value = 0L to 0L
         _bypass.value = 0L
         _throttled.value = 0L
-        flushLocked()
+        flushLocked(force = true)
+        dirty = false
     }
 }

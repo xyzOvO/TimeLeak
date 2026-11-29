@@ -63,6 +63,32 @@ class AppPrefs(ctx: Context) {
         get() = sp.getLong(KEY_SUB_AT, 0L)
         set(v) = sp.edit().putLong(KEY_SUB_AT, v).apply()
 
+    /** 自动检查更新（默认开），间隔 24 小时，不阻塞启动。 */
+    var autoCheckUpdate: Boolean
+        get() = sp.getBoolean(KEY_AUTO_CHECK, true)
+        set(v) = sp.edit().putBoolean(KEY_AUTO_CHECK, v).apply()
+
+    /** 上次成功发起检查的时间；自动检查节流用，失败也记，避免无网反复请求。 */
+    var lastUpdateCheckAt: Long
+        get() = sp.getLong(KEY_LAST_CHECK, 0L)
+        set(v) = sp.edit().putLong(KEY_LAST_CHECK, v).apply()
+
+    /** 用户点「暂不更新」的版本号；自动检查不再提示该版本，手动检查仍会提示。 */
+    var updateDismissedCode: Long
+        get() = sp.getLong(KEY_UPDATE_DISMISSED, 0L)
+        set(v) = sp.edit().putLong(KEY_UPDATE_DISMISSED, v).apply()
+
+    /** 已发起安装但尚未在下次启动确认的目标版本；0 表示没有待确认更新。 */
+    var pendingUpdateCode: Long
+        get() = sp.getLong(KEY_PENDING_UPDATE, 0L)
+        set(v) = sp.edit().putLong(KEY_PENDING_UPDATE, v).apply()
+
+    /** 最近一次拿到的发布信息（供关于页展示更新日志/分享），不含完整域名。 */
+    var releaseInfoCache: com.chengliu.app.update.ReleaseInfo?
+        get() = sp.getString(KEY_RELEASE_CACHE, "")?.takeIf { it.isNotEmpty() }
+            ?.let { com.chengliu.app.update.UpdateInfoParser.parse(it) }
+        set(v) = sp.edit().putString(KEY_RELEASE_CACHE, v?.toJson().orEmpty()).apply()
+
     /** system = 系统探测；ip = 用户指定 IP；doh = 加密上游 */
     var upstreamMode: String
         // 默认走加密 DoH：即使日后关掉防泄露模式，也不会静默退回明文。
@@ -507,6 +533,11 @@ class AppPrefs(ctx: Context) {
         private const val KEY_RECENT_APPS = "app_recent"
         private const val RECENT_MAX = 8
         private const val DAY_MS = 24 * 60 * 60 * 1000L
+        private const val KEY_AUTO_CHECK = "auto_check_update"
+        private const val KEY_LAST_CHECK = "last_update_check"
+        private const val KEY_UPDATE_DISMISSED = "update_dismissed_code"
+        private const val KEY_PENDING_UPDATE = "pending_update_code"
+        private const val KEY_RELEASE_CACHE = "release_info_cache"
         private const val KEY_MODE = "mode"
         private const val KEY_IP = "ip"
         private const val KEY_DOH = "doh"

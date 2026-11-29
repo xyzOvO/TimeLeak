@@ -70,6 +70,10 @@ object RunStats {
     private var observedMem = 0
     private var lastSkipMem: LastSkip? = null
 
+    /** 自上次落盘以来内存统计是否变过；没变就跳过 5 秒一次的无效 SP 事务。 */
+    @Volatile
+    private var dirty = false
+
     private val flusher = Executors.newSingleThreadScheduledExecutor { r ->
         val t = Thread(r, "chengliu-runstats-flush")
         t.isDaemon = true
@@ -83,7 +87,7 @@ object RunStats {
         sp = ctx.applicationContext.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
         loadFromSp()
         // 同上：固定延迟，避免进程被缓存后“补跑”大量落盘任务。
-        flusher.scheduleWithFixedDelay({ flush() }, 5, 5, TimeUnit.SECONDS)
+        flusher.scheduleWithFixedDelay({ flushLocked() }, 5, 5, TimeUnit.SECONDS)
     }
 
     /** 日期字符串缓存：ensureDay() 在每个包上都会被调用，而它一天只可能变一次。 */
@@ -144,13 +148,14 @@ object RunStats {
     private fun ensureDay() {
         val d = today()
         if (d == memDay) return
-        flushLocked()
+        flushLocked(force = true)
         memDay = d
         sourcesMem.clear()
         allowedMem.clear()
         skipMem = 0
         observedMem = 0
         lastSkipMem = null
+        dirty = true
     }
 
     /**
@@ -208,7 +213,10 @@ object RunStats {
             publish()
             return
         }
-        if (allowedMem.add(domain.lowercase())) publish()
+        if (allowedMem.add(domain.lowercase())) {
+            dirty = true
+            publish()
+        }
     }
 
     /** 拦截命中：按来源累计，用于「过滤规则命中来源」。只动内存，不碰 SP。 */
@@ -217,6 +225,7 @@ object RunStats {
         ensureDay()
         val key = source.ifBlank { "未标注来源" }
         sourcesMem[key] = (sourcesMem[key] ?: 0L) + 1L
+        dirty = true
         publish()
     }
 
@@ -236,6 +245,7 @@ object RunStats {
         lastSkipMem = LastSkip(
             System.currentTimeMillis(), pkg, rule, level.label, kind.label, action.label, score,
         )
+        dirty = true
         publish()
     }
 
@@ -243,7 +253,9 @@ object RunStats {
     fun refresh() = publish()
 
     @Synchronized
-    private fun flushLocked() {
+    private fun flushLocked(force: Boolean = false) {
+        // 空闲时不再每 5 秒把没变化的统计重新序列化写盘。
+        if (!dirty && !force) return
         val p = sp ?: return
         val e = p.edit()
         e.putString("day", memDay.ifEmpty { today() })
@@ -263,10 +275,11 @@ object RunStats {
             e.putString("last_skip", j.toString())
         } ?: e.remove("last_skip")
         e.apply()
+        dirty = false
     }
 
-    /** 定时器调用：把内存态批量写回 SP。 */
-    fun flush() = flushLocked()
+    /** 进程退出 / 显式调用：强制把内存态写回 SP。定时器走上面的 flushLocked()。 */
+    fun flush() = flushLocked(force = true)
 
     /** 只清运行数据，不动配置、名单、订阅与策略。 */
     @Synchronized

@@ -106,7 +106,15 @@ import java.net.URL
  * 不建数据库、不落任何查询记录。
  */
 @Composable
-fun DetailScreen(section: String, onBack: () -> Unit, onCheckUpdate: () -> Unit) {
+fun DetailScreen(
+    section: String,
+    onBack: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onShareLink: () -> Unit = {},
+    onCopyLink: () -> Unit = {},
+    autoCheck: Boolean = true,
+    onAutoCheckChange: (Boolean) -> Unit = {},
+) {
     val ui = LocalUi.current
     val ctx = LocalContext.current
     val prefs = remember { AppPrefs(ctx) }
@@ -558,10 +566,18 @@ fun DetailScreen(section: String, onBack: () -> Unit, onCheckUpdate: () -> Unit)
                 },
             )
 
-            "about" -> AboutPage(onClear = {
-                Counters.clear()
-                message = "今日计数已清空"
-            }, onCheckUpdate = onCheckUpdate)
+            "about" -> AboutPage(
+                onClear = {
+                    Counters.clear()
+                    message = "今日计数已清空"
+                },
+                onCheckUpdate = onCheckUpdate,
+                onShareLink = onShareLink,
+                onCopyLink = onCopyLink,
+                autoCheck = autoCheck,
+                onAutoCheckChange = onAutoCheckChange,
+                releaseInfo = remember { com.chengliu.app.update.UpdateManager.cached(prefs) },
+            )
 
             "skipad" -> SkipAdPage(ctx = ctx, prefs = prefs, scope = scope)
             "apprules" -> AppRulesPage()
@@ -1507,7 +1523,15 @@ private fun SubsPage(
 }
 
 @Composable
-private fun AboutPage(onClear: () -> Unit, onCheckUpdate: () -> Unit) {
+private fun AboutPage(
+    onClear: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onShareLink: () -> Unit = {},
+    onCopyLink: () -> Unit = {},
+    autoCheck: Boolean = true,
+    onAutoCheckChange: (Boolean) -> Unit = {},
+    releaseInfo: com.chengliu.app.update.ReleaseInfo? = null,
+) {
     Card {
         SectionLabel("隐私")
         Note("拦截与放行的域名只留在内存里，退出应用即清空，不上传、不进系统日志。")
@@ -1544,9 +1568,28 @@ private fun AboutPage(onClear: () -> Unit, onCheckUpdate: () -> Unit) {
     Spacer(Modifier.height(12.dp))
     Card {
         SectionLabel("更新")
-        Note("当前版本 Time Leak ${BuildConfig.VERSION_NAME}")
+        Note("当前版本 ${com.chengliu.app.update.UpdateConfig.APP_NAME} ${BuildConfig.VERSION_NAME}")
         Spacer(Modifier.height(10.dp))
         ActionButton("检查更新", onCheckUpdate, onCard = true)
+        Spacer(Modifier.height(8.dp))
+        ToggleLine(
+            title = "自动检查更新",
+            note = "启动后延迟检查，24 小时内只查一次；发现新版本才提醒，不打断使用。",
+            checked = autoCheck,
+            onChange = onAutoCheckChange,
+        )
+        Spacer(Modifier.height(8.dp))
+        ActionButton("分享下载链接", onShareLink, onCard = true)
+        Spacer(Modifier.height(8.dp))
+        ActionButton("复制下载链接", onCopyLink, onCard = true)
+        if (releaseInfo != null) {
+            Spacer(Modifier.height(10.dp))
+            SectionLabel("当前发布版本 v${releaseInfo.version}")
+            if (releaseInfo.changelog.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                releaseInfo.changelog.forEach { Note("· $it") }
+            }
+        }
     }
 }
 
@@ -1900,10 +1943,11 @@ internal fun rememberSkipAdStatus(enabled: Boolean): SkipAdSnapshot {
         refresh()
         onDispose { lifecycle?.removeObserver(observer) }
     }
-    // 停留在本页时也定期核对：快捷设置 / 其它途径改授权不会触发 ON_RESUME
+    // 停留在本页时也定期核对：快捷设置 / 其它途径改授权不会触发 ON_RESUME。
+    // 授权状态是低频系统设置，5 秒粒度足够；读 Secure 表不便宜，不必 2 秒一次。
     LaunchedEffect(enabled) {
         while (true) {
-            delay(2000L)
+            delay(5_000L)
             refresh()
         }
     }
@@ -1934,7 +1978,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
     // 否则「已跳过广告」和同页会自动刷新的状态卡自相矛盾。
     LaunchedEffect(Unit) {
         while (true) {
-            delay(2000L)
+            delay(5_000L)
             skipCount = prefs.skipToday
             shakeCount = prefs.shakeToday
         }

@@ -64,6 +64,11 @@ TEST_CLASSES=(
   com.chengliu.app.core.GuessTargetsTest
   com.chengliu.app.core.BlockDigestTest
   com.chengliu.app.data.ServiceExplainerTest
+com.chengliu.app.update.UpdateModelsTest
+com.chengliu.app.update.VersionCompareTest
+com.chengliu.app.update.UpdateVerifierLogicTest
+com.chengliu.app.update.ShareTextTest
+com.chengliu.app.update.HttpsUrlTest
 )
 
 exec "$JAVA_HOME/bin/java" -cp "$CP" org.junit.runner.JUnitCore "${TEST_CLASSES[@]}"

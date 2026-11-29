@@ -123,7 +123,7 @@ object UpdateChecker {
         null
     }
 
-    private fun fetchText(url: String): String {
+    fun fetchText(url: String): String {
         var conn: HttpURLConnection? = null
         try {
             conn = URL(url).openConnection() as HttpURLConnection

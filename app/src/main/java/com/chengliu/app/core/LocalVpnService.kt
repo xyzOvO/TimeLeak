@@ -761,7 +761,8 @@ class LocalVpnService : VpnService() {
         // `today` 是 250ms 闸门后的值，同一窗口内根本不变，被判为 0/20 的倍数时
         // 就变成「每个包都 notify()」，洪流下是上百次通知重建。
         val notifNow = System.currentTimeMillis()
-        if (notifNow - lastNotifAt > 2000L) {
+        // 通知只是运行状态自检，拦截洪流下没必要每 2 秒重建一次 PendingIntent + BigTextStyle。
+        if (notifNow - lastNotifAt > 5_000L) {
             lastNotifAt = notifNow
             refreshNotification()
         }
