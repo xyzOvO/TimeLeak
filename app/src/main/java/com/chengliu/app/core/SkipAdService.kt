@@ -196,6 +196,7 @@ class SkipAdService : AccessibilityService() {
     /** 高级开关缓存：附加动作、圆形倒计时、手势兜底、跳过提示。每次事件同步一次。 */
     private var extraTeen = false
     private var extraWechat = false
+    private var extraSendOriginal = false
     @Volatile
     private var extraInstall = false
     /** 安装拦截测试模式：只放开安装拦截的 2 次上限，300ms 冷却与 600ms 扫描节流仍在。 */
@@ -259,6 +260,13 @@ class SkipAdService : AccessibilityService() {
     private var launcherRetryAt = 0L
     private var launcherRetryCount = 0
     // 预览页专用补扫：按钮只亮两三秒，必须第一时间扫，不能等内容变化事件。
+    private val extraRescan = object : Runnable {
+        override fun run() {
+            val p = curPkg ?: return
+            scan(p, curAct, force = true)
+        }
+    }
+
     private val galleryRescan = object : Runnable {
         override fun run() {
             val p = curPkg ?: return
@@ -510,6 +518,11 @@ class SkipAdService : AccessibilityService() {
         launcherRetryCount = 0
         // 图片预览页上的「查看原图」只存在两三秒（真机实测），那一瞬间才有可点的文字节点。
         // 常规扫描由内容变化事件驱动，往往等按钮消失才跑到，所以切到预览页时补两拍强制扫描。
+        if (act.contains("AlbumPreviewUI")) {
+            handler.removeCallbacks(extraRescan)
+            handler.postDelayed(extraRescan, EXTRA_RESCAN_MS)
+            handler.postDelayed(extraRescan, EXTRA_RESCAN_MS * 4)
+        }
         if (act.contains("ImageGalleryUI")) {
             handler.removeCallbacks(galleryRescan)
             handler.postDelayed(galleryRescan, GALLERY_RESCAN_MS)
@@ -749,7 +762,9 @@ class SkipAdService : AccessibilityService() {
      * 「银行类连窗口内容都不看」这条性质没有丢。
      */
     private fun readTree(pkg: String, activity: String?, force: Boolean, now: Long, startedAt: Long) {
-        val deadline = startedAt + SCAN_TIMEOUT_MS
+        // 附加动作页面（发图选择页 / 图片预览页）的按钮压在最底部，120ms 常常走不到，
+        // 认出 extrasOn 之后会把这里放宽到 EXTRA_SCAN_TIMEOUT_MS。
+        var deadline = startedAt + SCAN_TIMEOUT_MS
         scanNodes.clear()
         var treeMs = 0
         var rootMs = 0
@@ -780,8 +795,9 @@ class SkipAdService : AccessibilityService() {
                 // 有自己的开关、二次验证与冷却。两点配套：
                 // ① 开关开着时把遍历深度放宽 —— 图片预览页的按钮常压在 12 层以外；
                 // ② 开关开着时不因为「该应用不自动点击」就放弃取树，否则连候选都没有。
-                val extrasOn = extraTeen || extraWechat
+                val extrasOn = extraTeen || extraWechat || extraSendOriginal
                 val collectDepth = if (extrasOn) EXTRA_COLLECT_DEPTH else MAX_DEPTH
+                if (extrasOn) deadline = startedAt + EXTRA_SCAN_TIMEOUT_MS
                 val dm = resources.displayMetrics
                 screen = Rect(0, 0, dm.widthPixels, dm.heightPixels)
                 // 取树的第一跳（拿窗口根节点）单独计时：那是系统 API，不归我们控制，
@@ -996,6 +1012,20 @@ class SkipAdService : AccessibilityService() {
             if (scanExtra(refs, screen, now, realPkg)) {
                 beatResult = BeatResult.HIT
                 beatNote = "附加动作"
+                return
+            }
+            // 发图选择页不是广告页：订阅里有的选择器会把「原图」「发送」这类界面控件
+            // 当成广告按钮去点（真机实测点中过「原图」标签）。这页只让附加动作说话，
+            // 广告链路在这里收手。
+            // 发图选择页不能只靠 Activity 名判断：重连补扫 / 内容变化事件里
+            // curAct 常常是空的，结果广告链路照样在这页上点（真机实测点过「原图」标签
+            // 和一颗写着「1」的角标）。再加一条结构判据：树上带「原图 + 复选框」的那颗
+            // 状态框就是这页的签名。
+            val pickerPage = curAct?.contains("AlbumPreviewUI") == true ||
+                refs.any { it.desc.contains("原图") && it.desc.contains("复选框") }
+            if (pickerPage) {
+                beatResult = BeatResult.OUTSIDE
+                beatNote = "发图选择页，只跑附加动作"
                 return
             }
             if (policy.mode == PolicyMode.DISABLED && !observe) {
@@ -1308,7 +1338,7 @@ class SkipAdService : AccessibilityService() {
      * 跳过提示语不复用 —— 那两项只统计真正的广告。
      */
     private fun scanExtra(refs: List<Ref>, screen: Rect, now: Long, realPkg: String): Boolean {
-        if (!extraTeen && !extraWechat) return false
+        if (!extraTeen && !extraWechat && !extraSendOriginal) return false
         if (observe) return false // 观察模式只识别不点击，附加动作同样不执行
         if (now - lastExtraAt < EXTRA_SCAN_GAP_MS) return false
         lastExtraAt = now
@@ -1336,7 +1366,11 @@ class SkipAdService : AccessibilityService() {
         }
         val hit = ExtraRules.match(
             realPkg, nodes, screen.width(), screen.height(),
-            ExtraRules.Flags(teenPopup = extraTeen, wechatOriginal = extraWechat),
+            ExtraRules.Flags(
+                teenPopup = extraTeen,
+                wechatOriginal = extraWechat,
+                wechatSendOriginal = extraSendOriginal,
+            ),
         )
         if (hit != null) {
             val ref = refs.getOrNull(hit.index) ?: return false
@@ -2300,6 +2334,7 @@ class SkipAdService : AccessibilityService() {
         ExtraRules.roundEnabled = prefs.roundCountdown
         extraTeen = prefs.teenPopup
         extraWechat = prefs.wechatOriginal
+        extraSendOriginal = prefs.wechatSendOriginal
         extraInstall = prefs.blockInstall
         installTestMode = prefs.installTestMode
         gestureFallback = prefs.gestureFallback
@@ -2367,6 +2402,8 @@ class SkipAdService : AccessibilityService() {
         // 只提醒一次，不尝试后台重启（系统不允许），更不弹系统授权窗口。
         handler.removeCallbacks(launcherRetry)
         handler.removeCallbacks(effectCheck)
+        handler.removeCallbacks(galleryRescan)
+        handler.removeCallbacks(extraRescan)
         pendingDecision = null
         scanWorker.shutdownNow()
         ServiceRecovery.warnAccessibility(this)
@@ -2490,6 +2527,12 @@ class SkipAdService : AccessibilityService() {
          * 用常规深度根本读不到，表现就是「开关开着却永远不点」。
          */
         const val EXTRA_COLLECT_DEPTH = 20
+
+    /** 附加动作页面的取树时限：按钮压在最底部，120ms 会把它截断。 */
+    const val EXTRA_SCAN_TIMEOUT_MS = 260L
+
+    /** 发图选择页几乎没有内容事件，附加动作得自己补扫两拍。 */
+    const val EXTRA_RESCAN_MS = 300L
 
         /** 遍历深度 / 候选数 / 访问总数上限。 */
         const val MAX_DEPTH = 12

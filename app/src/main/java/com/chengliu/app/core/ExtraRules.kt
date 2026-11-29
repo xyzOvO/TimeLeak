@@ -32,6 +32,9 @@ object ExtraRules {
         TEEN_POPUP("青少年模式弹窗"),
         WECHAT_ORIGINAL("微信查看原图"),
 
+        /** 发图选择页自动勾「原图」（原件发送，不压缩）。 */
+        WECHAT_SEND_ORIGINAL("发送原图"),
+
         /** 流氓 App 劫持广告 SDK 后由商店静默安装时弹出的确认框。 */
         INSTALL_CANCEL("安装弹窗拦截"),
     }
@@ -41,6 +44,7 @@ object ExtraRules {
     data class Flags(
         val teenPopup: Boolean = false,
         val wechatOriginal: Boolean = false,
+        val wechatSendOriginal: Boolean = false,
     )
 
     /** 圆形倒计时是否参与内置强信号；由 SkipAdService.syncEngine 跟随开关热更新。 */
@@ -99,7 +103,38 @@ object ExtraRules {
             val h = matchOriginal(nodes, screenW)
             if (h != null) return h
         }
+        if (flags.wechatSendOriginal && pkg == WECHAT_PKG) {
+            val h = matchSendOriginal(nodes, screenW)
+            if (h != null) return h
+        }
         return null
+    }
+
+    /**
+     * 发图选择页的「原图」复选框。
+     *
+     * 真机实测（`AlbumPreviewUI`）：复选框节点 `content-desc` 直接带状态——
+     * 「未选中,原图,复选框」/「已选中,原图,复选框」，控件本身 54×57、clickable，
+     * 旁边还有一个纯文字「原图」标签。所以判据只认这颗带状态的复选框：
+     * 已勾选就不动（幂等），同屏出现多个也不动，避免误点相册里的图片勾选框。
+     */
+    private fun matchSendOriginal(nodes: List<Node>, screenW: Int): Hit? {
+        val boxes = nodes.withIndex().filter { (_, n) ->
+            n.desc.contains("原图") && n.desc.contains("复选框")
+        }
+        if (boxes.isEmpty()) return null
+        // 同一颗复选框在树里会出现两次：图标节点（text 为空）+ 旁边那行「原图」文字
+        // 节点（text="原图"，也继承了同样的 desc）。**只能按 text 区分**——真机上量到
+        // 图标的 bounds 会被窗口底边裁成 54×151、文字标签是 92×62，尺寸反而区分不开。
+        val tappable = boxes.filter { (_, n) ->
+            n.text.isEmpty() && n.width >= 24 && n.height >= 24
+        }
+        if (tappable.isEmpty()) return null
+        val unchecked = tappable.filter { (_, n) -> n.desc.contains("未选中") }
+        if (unchecked.size != 1) return null
+        val (i, n) = unchecked.first()
+        if (n.width > screenW * 0.45f) return null
+        return Hit(Kind.WECHAT_SEND_ORIGINAL, i, "已勾选原图")
     }
 
     private fun matchTeen(nodes: List<Node>, screenW: Int): Hit? {

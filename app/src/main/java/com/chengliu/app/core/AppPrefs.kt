@@ -403,6 +403,16 @@ class AppPrefs(ctx: Context) {
         get() = sp.getBoolean(KEY_WECHAT_ORIGINAL, false)
         set(v) = sp.edit().putBoolean(KEY_WECHAT_ORIGINAL, v).apply()
 
+    /**
+     * 发图选择页自动勾「原图」（原件发送，不压缩）。
+     *
+     * 默认开：这是用户主动要的「别再被压缩」，而且只动发图选择页上那颗
+     * 带状态的复选框（已勾选就不动）。代价是发出的图更大、更费流量。
+     */
+    var wechatSendOriginal: Boolean
+        get() = sp.getBoolean(KEY_WECHAT_SEND_ORIGINAL, true)
+        set(v) = sp.edit().putBoolean(KEY_WECHAT_SEND_ORIGINAL, v).apply()
+
     /** 在最近任务列表里隐藏本应用卡片；不影响前台服务与无障碍授权。 */
     var hideFromRecents: Boolean
         get() = sp.getBoolean(KEY_HIDE_RECENTS, false)
@@ -531,6 +541,7 @@ class AppPrefs(ctx: Context) {
         private const val KEY_ROUND_COUNTDOWN = "round_countdown"
         private const val KEY_TEEN_POPUP = "teen_popup"
         private const val KEY_WECHAT_ORIGINAL = "wechat_original"
+        private const val KEY_WECHAT_SEND_ORIGINAL = "wechat_send_original"
         private const val KEY_BLOCK_INSTALL = "block_install"
         private const val KEY_INSTALL_TEST_MODE = "install_test_mode"
         private const val KEY_HIDE_RECENTS = "hide_from_recents"

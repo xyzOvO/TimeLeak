@@ -387,4 +387,77 @@ class ExtraRulesTest {
         val p = ExtraRules.wechatGalleryTap(gallery(pill = false), screenW, screenH)
         assertNull(p)
     }
+
+    /** 发图选择页那颗「原图」复选框：真机 desc 形如「未选中,原图,复选框」，54×57。 */
+    private fun pickerBox(
+        desc: String,
+        left: Int = 461,
+        top: Int = 2249,
+        right: Int = 515,
+        bottom: Int = 2306,
+    ) = ExtraRules.Node("", desc, "com.tencent.mm:id/km5", left, top, right, bottom, true)
+
+    @Test
+    fun sendOriginalTicksUncheckedBox() {
+        val nodes = listOf(
+            pickerBox("未选中,原图,复选框"),
+            node("原图", 526, 2293, 618, 2306, id = "com.tencent.mm:id/km9"),
+        )
+        val hit = ExtraRules.match(
+            ExtraRules.WECHAT_PKG, nodes, screenW, screenH,
+            ExtraRules.Flags(wechatSendOriginal = true),
+        )
+        assertEquals(ExtraRules.Kind.WECHAT_SEND_ORIGINAL, hit?.kind)
+        assertEquals(0, hit?.index)
+    }
+
+    @Test
+    fun sendOriginalLeavesCheckedBoxAlone() {
+        val nodes = listOf(pickerBox("已选中,原图,复选框"))
+        assertNull(
+            ExtraRules.match(
+                ExtraRules.WECHAT_PKG, nodes, screenW, screenH,
+                ExtraRules.Flags(wechatSendOriginal = true),
+            )
+        )
+    }
+
+    @Test
+    fun sendOriginalIgnoresOtherPackages() {
+        val nodes = listOf(pickerBox("未选中,原图,复选框"))
+        assertNull(
+            ExtraRules.match(
+                "com.example.gallery", nodes, screenW, screenH,
+                ExtraRules.Flags(wechatSendOriginal = true),
+            )
+        )
+    }
+
+    @Test
+    fun sendOriginalIgnoresTextLabelWithSameDesc() {
+        // 真机实测：图标节点 text 为空（bounds 被窗口底边裁成 54×151），旁边那行「原图」
+        // 文字节点 text="原图"、desc 完全相同（92×62）。尺寸区分不开，只能按 text 分。
+        val icon = pickerBox("未选中,原图,复选框", 461, 2249, 515, 2400)
+        val label = ExtraRules.Node(
+            "原图", "未选中,原图,复选框", "com.tencent.mm:id/km9",
+            526, 2293, 618, 2355, true,
+        )
+        val hit = ExtraRules.match(
+            ExtraRules.WECHAT_PKG, listOf(icon, label), screenW, screenH,
+            ExtraRules.Flags(wechatSendOriginal = true),
+        )
+        assertTrue(hit != null)
+        assertEquals(0, hit!!.index)
+    }
+
+    @Test
+    fun sendOriginalRejectsTwoBoxes() {
+        val nodes = listOf(pickerBox("未选中,原图,复选框"), pickerBox("未选中,原图,复选框", 700, 2249, 754, 2306))
+        assertNull(
+            ExtraRules.match(
+                ExtraRules.WECHAT_PKG, nodes, screenW, screenH,
+                ExtraRules.Flags(wechatSendOriginal = true),
+            )
+        )
+    }
 }

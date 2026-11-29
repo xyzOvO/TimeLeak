@@ -1894,6 +1894,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
     var guardText by remember { mutableStateOf(prefs.guardText) }
     var teenPopup by remember { mutableStateOf(prefs.teenPopup) }
     var wechatOriginal by remember { mutableStateOf(prefs.wechatOriginal) }
+    var sendOriginal by remember { mutableStateOf(prefs.wechatSendOriginal) }
     var blockInstall by remember { mutableStateOf(prefs.blockInstall) }
     var installTestMode by remember { mutableStateOf(prefs.installTestMode) }
     var hideRecents by remember { mutableStateOf(prefs.hideFromRecents) }
@@ -2922,6 +2923,11 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
                 "只在微信图片预览页识别「查看原图」；按钮不在无障碍树里的版本，会按预览页结构在左下角兜底点一次并提示「已查看原图」。会消耗流量，按需开启",
                 wechatOriginal,
             ) { wechatOriginal = it; prefs.wechatOriginal = it }
+            ToggleLine(
+                "发图时自动勾「原图」",
+                "只在微信的发图选择页动作：看到底部那颗「原图」复选框没勾就勾上，已勾就不动。发出的是原件、更清晰，但流量和存储也更大",
+                sendOriginal,
+            ) { sendOriginal = it; prefs.wechatSendOriginal = it }
             ToggleLine(
                 "拦截安装弹窗",
                 "流氓 App 借应用商店的静默安装拉起确认框时，自动点「取消」。只认系统安装器，且同屏必须有「安装」按钮；你正常装 App 时也会被拦下，按需开启",
