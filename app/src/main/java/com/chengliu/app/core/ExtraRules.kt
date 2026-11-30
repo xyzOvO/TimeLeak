@@ -151,7 +151,10 @@ object ExtraRules {
         for ((i, n) in nodes.withIndex()) {
             val s = n.text.ifEmpty { n.desc }.trim()
             if (s.isEmpty() || s.length > 8) continue
-            if (n.width >= screenW * 0.45f) continue
+            // 弹窗主按钮常是整宽样式，不能用「悬浮跳过按钮」那种窄判据。
+            // 真机实测（虎牙 11.8.2，1080 屏）：弹窗 769px、黄色主按钮 576px，
+            // 旧阈值 45%(=486) 直接把「我知道了」筛掉，是这条规则一直点不动的原因。
+            if (n.width >= screenW * 0.92f) continue
             if (!TEEN_DISMISS.contains(s)) continue
             cands.add(i to n)
             if (cands.size > 1) return null // 两个就放弃，宁可不点

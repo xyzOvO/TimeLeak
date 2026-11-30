@@ -75,9 +75,22 @@ fun AppRulesPage() {
     var recent by remember { mutableStateOf(prefs.recentApps) }
     var editPkg by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf("") }
+    // 提示语 8 秒后自动消失，与订阅页保持一致；否则一次失败提示会一直挂着。
+    LaunchedEffect(message) {
+        if (message.isNotBlank()) {
+            kotlinx.coroutines.delay(8000)
+            message = ""
+        }
+    }
 
     LaunchedEffect(Unit) {
-        apps = withContext(Dispatchers.Default) { AppCatalog.list(ctx) }
+        // 个别 ROM 上 PackageManager 会抛 NameNotFoundException；
+        // 不接住的话 loading 永远为 true，页面卡在加载态。
+        apps = runCatching { withContext(Dispatchers.Default) { AppCatalog.list(ctx) } }
+            .getOrElse {
+                message = "读取应用列表失败：${it.message}"
+                emptyList()
+            }
         loading = false
     }
 
@@ -146,7 +159,7 @@ fun AppRulesPage() {
 
     Column(Modifier.fillMaxWidth()) {
         if (message.isNotEmpty()) {
-            ExCard { ExNote(message, ui.warn) }
+            ExCard { ExNote(message, toneColor(toneOf(message))) }
             Spacer(Modifier.height(12.dp))
         }
 

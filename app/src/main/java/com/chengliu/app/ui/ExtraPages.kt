@@ -324,7 +324,7 @@ fun HealthPage() {
                 LocalVpnService.send(ctx, LocalVpnService.ACTION_RELOAD)
                 message = "已请求重新加载规则"
             }
-            HealthAction.REFRESH_SUBS -> message = "请到「规则订阅」页点立即更新；失败原因会显示在这里"
+            HealthAction.REFRESH_SUBS -> message = "请到「规则订阅」页点立即更新；出错原因会显示在这里"
             HealthAction.DNS_TEST -> {
                 testing = true
                 scope.launch {
@@ -340,7 +340,7 @@ fun HealthPage() {
 
     Column(Modifier.fillMaxWidth()) {
         if (message.isNotEmpty()) {
-            ExCard { ExNote(message, ui.warn) }
+            ExCard { ExNote(message, toneColor(toneOf(message))) }
             Spacer(Modifier.height(12.dp))
         }
         ExCard {
@@ -503,7 +503,13 @@ fun ObservePage() {
                 list.forEach { o -> ObservationCard(o) }
             }
             Spacer(Modifier.height(8.dp))
-            ExButton("清空识别记录", { ObservationLog.clear() })
+            DestructiveButton(
+                text = "清空识别记录",
+                confirmTitle = "清空识别记录",
+                confirmBody = "只清空这一次的观察结果，观察模式与总开关保持不动。",
+                confirmText = "确定清空",
+                onConfirm = { ObservationLog.clear() },
+            )
         }
         Spacer(Modifier.height(12.dp))
 
@@ -520,7 +526,13 @@ fun ObservePage() {
                 beats.forEach { b -> BeatRow(b) }
             }
             Spacer(Modifier.height(8.dp))
-            ExButton("清空心跳记录", { ScanLog.clear() })
+            DestructiveButton(
+                text = "清空心跳记录",
+                confirmTitle = "清空扫描心跳",
+                confirmBody = "只清空扫描心跳历史，不影响过滤与跳过。",
+                confirmText = "确定清空",
+                onConfirm = { ScanLog.clear() },
+            )
         }
         Spacer(Modifier.height(12.dp))
 
@@ -537,7 +549,13 @@ fun ObservePage() {
                 rejects.forEach { r -> RejectRow(r) }
             }
             Spacer(Modifier.height(8.dp))
-            ExButton("清空诊断记录", { RejectLog.clear() })
+            DestructiveButton(
+                text = "清空诊断记录",
+                confirmTitle = "清空诊断记录",
+                confirmBody = "只清空「为什么没跳过」的历史，不影响规则与配置。",
+                confirmText = "确定清空",
+                onConfirm = { RejectLog.clear() },
+            )
         }
     }
 }
@@ -717,6 +735,7 @@ fun PrivacyPage() {
     val prefs = remember { AppPrefs(ctx) }
     var message by remember { mutableStateOf("") }
     var confirmAll by remember { mutableStateOf(false) }
+    var confirmRuntime by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
     val exportLauncher = rememberLauncherForActivityResult(
@@ -743,37 +762,38 @@ fun PrivacyPage() {
     }
 
     if (confirmAll) {
-        AlertDialog(
-            onDismissRequest = { confirmAll = false },
-            containerColor = ui.card,
-            titleContentColor = ui.text,
-            textContentColor = ui.text,
-            title = { Text("清除全部本地数据", fontSize = 16.sp) },
-            text = {
-                Text(
-                    "将清空配置、自定义名单、应用策略、订阅缓存、白名单、运行统计与拦截明细。" +
-                        "此操作不可撤销，建议先导出配置备份。",
-                    fontSize = 13.sp,
-                )
+        ConfirmDialog(
+            title = "清除全部本地数据",
+            body = "将清空配置、自定义名单、应用策略、订阅缓存、白名单、运行统计与拦截明细。" +
+                "此操作不可撤销，建议先导出配置备份。",
+            confirmText = "确认清空",
+            onConfirm = {
+                PrivacyAudit.clearAll(ctx)
+                LocalVpnService.send(ctx, LocalVpnService.ACTION_RELOAD)
+                refreshTick++
+                message = "全部本地数据已清空，配置已回到默认值"
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    PrivacyAudit.clearAll(ctx)
-                    LocalVpnService.send(ctx, LocalVpnService.ACTION_RELOAD)
-                    confirmAll = false
-                    refreshTick++
-                    message = "全部本地数据已清空，配置已回到默认值"
-                }) { Text("确认清空", color = ui.warn) }
+            onDismiss = { confirmAll = false },
+        )
+    }
+    if (confirmRuntime) {
+        ConfirmDialog(
+            title = "清理运行数据",
+            body = "将清空今日统计、拦截明细与各类运行记录，配置与名单保持不动。",
+            confirmText = "确定清理",
+            onConfirm = {
+                PrivacyAudit.clearRuntime(ctx)
+                BlockLog.clear()
+                refreshTick++
+                message = "运行数据已清空，配置与名单保持不动"
             },
-            dismissButton = {
-                TextButton(onClick = { confirmAll = false }) { Text("取消", color = ui.sub) }
-            },
+            onDismiss = { confirmRuntime = false },
         )
     }
 
     Column(Modifier.fillMaxWidth()) {
         if (message.isNotEmpty()) {
-            ExCard { ExNote(message, ui.warn) }
+            ExCard { ExNote(message, toneColor(toneOf(message))) }
             Spacer(Modifier.height(12.dp))
         }
         val dns = PrivacyAudit.dnsStatus(ctx)
@@ -838,12 +858,7 @@ fun PrivacyPage() {
 
         ExCard {
             ExLabel("本地数据一键清理")
-            ExButton("清理运行数据（统计 / 记录）", {
-                PrivacyAudit.clearRuntime(ctx)
-                BlockLog.clear()
-                refreshTick++
-                message = "运行数据已清空，配置与名单保持不动"
-            }, Modifier.fillMaxWidth())
+            ExButton("清理运行数据（统计 / 记录）", { confirmRuntime = true }, Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
             ExButton("清除全部本地数据", { confirmAll = true }, Modifier.fillMaxWidth())
         }
@@ -947,7 +962,7 @@ fun SubGuardPage() {
 
     Column(Modifier.fillMaxWidth()) {
         if (message.isNotEmpty()) {
-            ExCard { ExNote(message, ui.warn) }
+            ExCard { ExNote(message, toneColor(toneOf(message))) }
             Spacer(Modifier.height(12.dp))
         }
         ExCard {
@@ -1038,7 +1053,7 @@ fun SubGuardPage() {
                         ExButton("回滚上一版", {
                             val old = SubGuard.rollback(ctx, url)
                             if (old == null) {
-                                message = "没有可回滚的版本（需要先成功应用过一次）"
+                                message = "没有可回滚的版本（要先应用一次才会有）"
                             } else {
                                 val isGkd = prefs.skipSubs.contains(url)
                                 val map = (if (isGkd) prefs.skipSubCacheMap

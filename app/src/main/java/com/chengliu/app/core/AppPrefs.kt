@@ -305,7 +305,15 @@ class AppPrefs(ctx: Context) {
 
     /** 订阅来源白名单：不在表里的地址必须经用户确认才能下载。 */
     var subWhitelist: Set<String>
-        get() = (sp.getStringSet(KEY_SUB_WHITELIST, null) ?: defaultSources()).toSet()
+        get() {
+            // 首次访问时把当时的默认来源落成快照。若每次都拿「实时订阅集合」回退，
+            // 用户新填的地址会立刻算进白名单，「未信任来源需确认」这道闸等于不存在。
+            val persisted = sp.getStringSet(KEY_SUB_WHITELIST, null)
+            if (persisted != null) return persisted.toSet()
+            val seed = defaultSources().toHashSet()
+            sp.edit().putStringSet(KEY_SUB_WHITELIST, seed).apply()
+            return seed
+        }
         set(v) = sp.edit().putStringSet(KEY_SUB_WHITELIST, v.toHashSet()).apply()
 
     /** 每个订阅来源最近一次「已确认可用」的正文，用于一键回滚。 */

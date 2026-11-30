@@ -80,7 +80,9 @@ class ExtraRulesTest {
 
     @Test
     fun teenPopupRejectsWideOrOffSwitch() {
-        val wide = listOf(node("青少年模式"), node("我知道了", left = 100, right = 900))
+        // 宽度上限只用来排除「整行容器」：0.92 屏宽以上才算整行，
+        // 弹窗主按钮本身（哪怕整宽）必须放行。
+        val wide = listOf(node("青少年模式"), node("我知道了", left = 0, right = 940))
         assertNull(match(wide))
         assertNull(match(wide, flags = allOff))
         assertNull(match(listOf(node("青少年模式"), node("我知道了")),
@@ -92,6 +94,21 @@ class ExtraRulesTest {
         val nodes = listOf(node("", desc = "青少年模式说明"), node("", desc = "知道了"))
         val hit = match(nodes)
         assertEquals("知道了", hit?.label)
+    }
+
+    /**
+     * 虎牙 11.8.2 真机形态（1080x2400 折算到 1000 宽）：弹窗 769px、主按钮 576px，
+     * 即按钮占屏 53%。旧阈值 45% 会把它当「整行容器」筛掉，是这条规则点不动的根因。
+     */
+    @Test
+    fun teenPopupAcceptsHuyaFullWidthButton() {
+        val nodes = listOf(
+            node("为呵护未成年人健康成长，虎牙直播特别推出青少年模式", left = 145, right = 855),
+            node("我知道了", left = 195, right = 728, top = 1480, bottom = 1600),
+        )
+        val hit = match(nodes)
+        assertEquals(ExtraRules.Kind.TEEN_POPUP, hit?.kind)
+        assertEquals("我知道了", hit?.label)
     }
 
     // ---------------- 微信查看原图 ----------------

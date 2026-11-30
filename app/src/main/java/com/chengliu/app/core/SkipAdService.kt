@@ -704,6 +704,8 @@ class SkipAdService : AccessibilityService() {
         if (scanning && now - scanningSince > STALE_SCAN_MS) {
             android.util.Log.w("SkipAd", "扫描槽位超时 ${now - scanningSince}ms，强制回收")
             scanning = false
+            // 旧 worker 可能还挂在 readTree 里：先关掉再换，否则每自愈一次就漏一个线程。
+            runCatching { scanWorker?.shutdownNow() }
             scanWorker = newScanWorker()
         }
         if (scanning) {
@@ -750,6 +752,14 @@ class SkipAdService : AccessibilityService() {
         val realPkg: String,
         val screen: Rect,
         val refs: List<Ref>,
+        /**
+         * 活动窗口之外的其它窗口节点（附加动作专用），**按窗口分组**。
+         *
+         * 单独一侉，不并进 [refs]：广告链路看不见它们，否则多出来的陌生控件会被当成广告按钮去点。
+         * 分组是安全要求：青少年弹窗的「提示语」和「我知道了」必须在同一个窗口里，
+         * 否则虎牙首页那句「青少年模式」入口文案 + 别处一颗「关闭」就会凑成一次误点。
+         */
+        val extraGroups: List<List<Ref>>,
         /** 无文字可点的小控件候选（几何猜测用）。 */
         val geo: List<Ref>,
         /** 深挖一轮后看到的广告痕迹：常规遍历深度不够时，只有这趟能给出证据。 */
@@ -781,6 +791,8 @@ class SkipAdService : AccessibilityService() {
         var realPkg = pkg
         var screen = Rect(0, 0, 0, 0)
         val refs = ArrayList<Ref>(64)
+        // 附加动作专用：活动窗口之外的其它窗口节点，按窗口分组。
+        val extraGroups = ArrayList<List<Ref>>(4)
         val geoCands = ArrayList<Ref>(MAX_GEO_CANDS)
         var deepAd = false
         var full = false
@@ -915,6 +927,9 @@ class SkipAdService : AccessibilityService() {
                 ) {
                     deepAd = deepAdHint(root, deadline)
                 }
+                // 活动窗口之外的窗口：虎牙的青少年模式弹窗是独立窗口，
+                // 不补扫就永远读不到里面的「我知道了」。
+                if (extrasOn && abortResult == null) collectOtherWindows(screen, deadline, extraGroups)
                 treeMs = (android.os.SystemClock.elapsedRealtime() - startedAt).toInt()
             }
         } catch (t: Throwable) {
@@ -938,6 +953,7 @@ class SkipAdService : AccessibilityService() {
             realPkg = realPkg,
             screen = screen,
             refs = refs,
+            extraGroups = extraGroups,
             geo = geoCands,
             deepAd = deepAd,
             full = full,
@@ -1016,7 +1032,10 @@ class SkipAdService : AccessibilityService() {
             // 「未开启弹窗轮」「只跳过开屏」这些策略连坐。真机上的表现就是
             // 「开关开了、节点也读到了，却永远不点」，因为这之前已经 return 了。
             nodeCount = refs.size
-            if (scanExtra(refs, screen, now, realPkg)) {
+            // 先看活动窗口自己的树；没命中再逐窗口看别的窗口。广告链路始终只看 refs。
+            if (scanExtra(refs, screen, now, realPkg) ||
+                scanExtraOther(t.extraGroups, screen, now, realPkg)
+            ) {
                 beatResult = BeatResult.HIT
                 beatNote = "附加动作"
                 return
@@ -1193,6 +1212,11 @@ class SkipAdService : AccessibilityService() {
             }
             beatResult = BeatResult.NO_CANDIDATE
             beatNote = "开屏窗内没有符合条件的跳过目标"
+        } catch (t: Throwable) {
+            // 收尾里任何一处抛出（节点被并发回收、跨进程句柄失效）都会冲出
+            // Handler 回调，直接把无障碍服务进程带崩。这里吞掉并记账：
+            // 丢一轮扫描，服务继续活着 —— 后面的事件很快会再触发一轮。
+            android.util.Log.e("SkipAd", "扫描收尾异常: ${t.javaClass.simpleName} ${t.message}")
         } finally {
             // 任何一条 return 路径都会走到这里，所以心跳只在这一个地方写，
             // 不会因为新增分支而漏记。命中优先于「没有候选」的兜底结论。
@@ -1407,10 +1431,28 @@ class SkipAdService : AccessibilityService() {
             if (p != null) return extraTapOriginal(p, now)
         }
         // 排障用：能一眼看出是「没扫到候选」还是「文案/尺寸没对上」。
-        android.util.Log.d(
-            "SkipAd",
-            "附加动作未命中: 节点=${refs.size} 策略=${currentPolicy.mode} 活动=${curAct ?: "?"}",
-        )
+        // 青少年弹窗每天只在首次启动出现一次，错过要等一天，所以这条走 INFO：
+        // release 进程里 Log.d 会被 liblog 的级别缓存丢掉（见快照 §13）。
+        val teenSeen = extraTeen && refs.any {
+            it.text.contains("青少年") || it.text.contains("未成年") ||
+                it.desc.contains("青少年") || it.desc.contains("未成年")
+        }
+        if (teenSeen) {
+            val cand = refs.count { r ->
+                val s = if (r.text.isNotEmpty()) r.text.trim() else r.desc.trim()
+                s.isNotEmpty() && s.length <= 8 &&
+                    s in setOf("我知道了", "我知道啦", "知道了", "好的", "好", "关闭", "跳过")
+            }
+            android.util.Log.i(
+                "SkipAd",
+                "青少年弹窗未命中: 节点=${refs.size} 候选=$cand 活动=${curAct ?: "?"}",
+            )
+        } else {
+            android.util.Log.d(
+                "SkipAd",
+                "附加动作未命中: 节点=${refs.size} 策略=${currentPolicy.mode} 活动=${curAct ?: "?"}",
+            )
+        }
         return false
     }
 
@@ -1587,6 +1629,9 @@ class SkipAdService : AccessibilityService() {
             extra = true,
         )
         extraSameAt[key] = now
+        // 跨目标冷却也要记：key 含 id 与坐标，弹窗重绘就会变，
+        // 只靠 key 去重会让同一个弹窗在动画期间被连点。
+        lastExtraClickAt = now
         extraWindowClicks++
         // 测试模式：mark() 刚给这个控件记了一次，立刻抹掉，让它永远停在 1 次，
         // 从而绕过 MAX_SAME_CLICKS 的 2 次上限；关掉开关后计数也是干净的。
@@ -1665,6 +1710,92 @@ class SkipAdService : AccessibilityService() {
      */
     private class GeoPlan(val mode: GuessTargets.Mode) {
         val bold: Boolean get() = mode == GuessTargets.Mode.BOLD
+    }
+
+    /**
+     * 附加动作的跨窗口补扫。
+     *
+     * 虎牙的「青少年模式」弹窗是独立窗口（真机实测 Window #12，770x819 居中，ty=APPLICATION），
+     * 不是底下那个铺满屏幕的首页的一部分。rootInActiveWindow 拿到的是首页，弹窗里的
+     * 「我知道了」一个节点都读不到。
+     *
+     * 三条克制：① 只在附加动作开关开着时跑；② 只收有文字的节点、不采几何候选、
+     * 不参与广告判定；③ 活动窗口已由主链路整棵收过，这里跳过不重复收，否则
+     * 「候选唯一」这条安全约束会永远失效。
+     */
+    private fun collectOtherWindows(screen: Rect, deadline: Long, out: MutableList<List<Ref>>) {
+        val list = runCatching { windows }.getOrNull() ?: return
+        var extra = 0
+        var noRoot = 0
+        var total = 0
+        for (w in list) {
+            if (out.size >= EXTRA_OTHER_MAX) break
+            if (android.os.SystemClock.elapsedRealtime() > deadline) break
+            if (runCatching { w.isActive }.getOrDefault(false)) continue
+            val r = runCatching { w.root }.getOrNull()
+            if (r == null) {
+                // 缺 flagRetrieveInteractiveWindows 时这里会一直命中：非活动窗口拿不到根。
+                noRoot++
+                continue
+            }
+            scanNodes.add(r)
+            extra++
+            val pkg = runCatching { r.packageName?.toString() }.getOrNull().orEmpty()
+            // 与主链路同一条性质：系统窗口与本应用不碰。
+            if (pkg.isEmpty() || pkg == packageName || isSkipPkg(pkg)) continue
+            val g = ArrayList<Ref>(EXTRA_OTHER_NODES)
+            runCatching {
+                collect(r, g, ArrayList<Ref>(0), null, 0, screen, deadline, scanNodes.size - 1, EXTRA_COLLECT_DEPTH)
+            }.onFailure { android.util.Log.i("SkipAd", "补扫窗口失败: ${it.javaClass.simpleName}") }
+            if (g.isNotEmpty()) {
+                out.add(g)
+                total += g.size
+            }
+        }
+        // 只在真拿到东西、或真拿不到根时打：平时这条一声不响。
+        // 青少年弹窗每天只出现一次，错过等一天，所以用 INFO（release 里 Log.d 会被吞掉）。
+        if (total > 0 || noRoot > 0) {
+            android.util.Log.i(
+                "SkipAd",
+                "跨窗口补扫: 窗口=${list.size} 取到根=$extra 无根=$noRoot 分组=${out.size} 节点=$total",
+            )
+        }
+    }
+
+    /**
+     * 逐个窗口看附加动作。
+     *
+     * 只放行青少年弹窗：微信原图那两项有页面约束（Activity 名 / 同屏发送按钮），
+     * 在别的窗口里既判不准也没必要，索性不认。
+     */
+    private fun scanExtraOther(
+        groups: List<List<Ref>>,
+        screen: Rect,
+        now: Long,
+        realPkg: String,
+    ): Boolean {
+        if (!extraTeen || groups.isEmpty()) return false
+        // 与 scanExtra 共用同一套闸：观察模式只识别不点击，每窗口也受同一个配额。
+        // 少了这两条，观察模式下青少年弹窗照样会被点掉，且配额对它完全无效。
+        if (observe) return false
+        if (extraWindowClicks >= EXTRA_MAX_PER_WINDOW) return false
+        for (g in groups) {
+            val nodes = g.map {
+                ExtraRules.Node(
+                    it.text, it.desc, it.id,
+                    it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom,
+                    it.clickable,
+                )
+            }
+            val hit = ExtraRules.match(
+                realPkg, nodes, screen.width(), screen.height(),
+                ExtraRules.Flags(teenPopup = true),
+            ) ?: continue
+            if (hit.kind != ExtraRules.Kind.TEEN_POPUP) continue
+            val ref = g.getOrNull(hit.index) ?: continue
+            if (extraClick(ref, now, hit)) return true
+        }
+        return false
     }
 
     private fun collect(
@@ -2494,7 +2625,7 @@ class SkipAdService : AccessibilityService() {
      * 槽位会一直处于占用状态，之后每次 scan() 都在闸门处返回 —— 整条跳过链路静默失效。
      * 两倍扫描预算还没回来就认为这一轮已经死了。
      */
-    const val STALE_SCAN_MS = 240L
+    const val STALE_SCAN_MS = 800L
 
     /** 配置同步的节流间隔：列表滚动时每秒几十条事件，没必要每条都比对两个大字符串。 */
     const val SYNC_GAP_MS = 1000L
@@ -2551,6 +2682,16 @@ class SkipAdService : AccessibilityService() {
 
     /** 附加动作页面的取树时限：按钮压在最底部，120ms 会把它截断。 */
     const val EXTRA_SCAN_TIMEOUT_MS = 260L
+
+    /**
+     * 附加动作的跨窗口补扫上限：最多看几个非活动窗口。
+     *
+     * 弹窗通常只有一两屏百个节点，补扫又是跨进程读取，不能让它拖慢主链路。
+     */
+    const val EXTRA_OTHER_MAX = 4
+
+    /** 单个非活动窗口最多收多少个节点。 */
+    const val EXTRA_OTHER_NODES = 40
 
     /** 发图选择页几乎没有内容事件，附加动作得自己补扫两拍。 */
     const val EXTRA_RESCAN_MS = 300L

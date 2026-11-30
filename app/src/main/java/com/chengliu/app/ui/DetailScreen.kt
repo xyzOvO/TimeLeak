@@ -170,12 +170,14 @@ fun DetailScreen(
     }
 
     fun refresh() {
+        if (refreshing) return
         if (subs.isEmpty()) {
             message = "还没有订阅地址，先添加一个"
             return
         }
         refreshing = true
         scope.launch {
+            try {
             // 从已有的按源缓存出发：本次刷新成功的覆盖旧值，失败的（断网 / 源挂了）
             // 仍保留上次的规则，避免一次网络抖动把其它订阅一起冲掉。
             val map = prefs.subscriptionCacheMap.toMutableMap()
@@ -228,7 +230,10 @@ fun DetailScreen(
             message = "更新完成：$ok/${subs.size} 个来源，共 $subCount 条规则" +
                 if (skipped > 0) "；$skipped 个来源未信任或有异常，已跳过（见「订阅安全」）" else ""
             notifyService()
-            refreshing = false
+            } finally {
+                // 解析抛异常时也要放掉「更新中…」，否则按钮永远卡在那个状态。
+                refreshing = false
+            }
         }
     }
 
@@ -396,7 +401,7 @@ fun DetailScreen(
         Spacer(Modifier.height(22.dp))
 
         if (message.isNotEmpty()) {
-            Hint(message, ui.warn)
+            Hint(message, toneOf(message))
             Spacer(Modifier.height(12.dp))
         }
 
@@ -578,7 +583,9 @@ fun DetailScreen(
                 autoCheck = autoCheck,
                 onAutoCheckChange = onAutoCheckChange,
                 onOpenSource = onOpenSource,
-                releaseInfo = remember { com.chengliu.app.update.UpdateManager.cached(prefs) },
+                releaseInfo = remember(prefs.releaseInfoCache) {
+                    com.chengliu.app.update.UpdateManager.cached(prefs)
+                },
             )
 
             "skipad" -> SkipAdPage(ctx = ctx, prefs = prefs, scope = scope)
@@ -694,14 +701,13 @@ private fun BlockLogPage(
 
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            Text(
-                "清零今日统计",
-                fontSize = 11.sp,
-                color = ui.accent,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { onReset() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            ConfirmTextLink(
+                text = "清零今日统计",
+                confirmTitle = "清零今日统计",
+                confirmBody = "只重置今日的统计数字，配置与名单不受影响。",
+                confirmText = "确定清零",
+                onClickLabel = "清零今日统计",
+                onConfirm = onReset,
             )
         }
     }
@@ -1548,7 +1554,13 @@ private fun AboutPage(
         Spacer(Modifier.height(8.dp))
         Note("无账号、无统计 SDK、无崩溃上报、无推送、无后台数据同步。")
         Spacer(Modifier.height(14.dp))
-        ActionButton("清空今日计数", onClear)
+        DestructiveButton(
+            text = "清空今日计数",
+            confirmTitle = "清空今日计数",
+            confirmBody = "只清空今日的查询、拦截与绕过次数，配置和名单不受影响。",
+            confirmText = "确定清空",
+            onConfirm = onClear,
+        )
     }
     Spacer(Modifier.height(12.dp))
     Card {
@@ -1669,8 +1681,45 @@ private fun Note(text: String, color: Color? = null) {
     Text(text, fontSize = 12.sp, color = color ?: ui.sub, lineHeight = 19.sp)
 }
 
+/**
+ * 提示语气：决定配色。
+ *
+ * 之前所有提示（包括「订阅地址已添加」这种成功消息）都涂成警告红，
+ * 用户没法从颜色判断刚才那下是成了还是没成。现在按语气分三档。
+ */
+internal enum class Tone { OK, WARN, INFO }
+
+/**
+ * 按文案判语气。中文提示里「失败 / 无法 / 连不上」一定是错误，「已…」基本都是成了。
+ *
+ * 先判错误词再判成功词：像「已停止」这种两个都沾的，必须落在 WARN 上。
+ */
+internal fun toneOf(text: String): Tone {
+    val bad = arrayOf(
+        "失败", "无法", "错误", "已停止", "被拒", "不支持", "禁用",
+        "没解析到", "没有加入", "连不上", "超时", "不合法", "请检查",
+        "请输入", "请填写", "不能为空",
+        "未执行", "未完成", "未生效", "未信任", "未授权", "异常",
+    )
+    if (bad.any { text.contains(it) }) return Tone.WARN
+    val good = arrayOf("已", "完成", "成功", "生效")
+    if (good.any { text.contains(it) }) return Tone.OK
+    return Tone.INFO
+}
+
+/** 语气对应的文字颜色：成功走强调色，失败走警告红，其余保持中性。 */
 @Composable
-private fun Hint(text: String, color: Color) {
+internal fun toneColor(tone: Tone): Color {
+    val ui = LocalUi.current
+    return when (tone) {
+        Tone.OK -> ui.active
+        Tone.WARN -> ui.warn
+        Tone.INFO -> ui.sub
+    }
+}
+
+@Composable
+private fun Hint(text: String, tone: Tone = Tone.INFO) {
     val ui = LocalUi.current
     Box(
         Modifier
@@ -1678,7 +1727,41 @@ private fun Hint(text: String, color: Color) {
             .clip(RoundedCornerShape(12.dp))
             .background(ui.card)
             .padding(14.dp),
-    ) { Text(text, fontSize = 12.sp, color = color, lineHeight = 18.sp) }
+    ) { Text(text, fontSize = 12.sp, color = toneColor(tone), lineHeight = 18.sp) }
+}
+
+/**
+ * 全项目唯一的二次确认弹窗。
+ *
+ * 会丢数据、不可撤销的动作一律走这里，别再各写一份 AlertDialog —— 之前就是这样
+ * 散成两套：一半操作有确认、一半点一下即毁，同一个 App 里策略都不统一。
+ */
+@Composable
+internal fun ConfirmDialog(
+    title: String,
+    body: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val ui = LocalUi.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ui.card,
+        titleContentColor = ui.text,
+        textContentColor = ui.sub,
+        title = { Text(title, fontSize = 16.sp) },
+        text = { Text(body, fontSize = 13.sp, lineHeight = 20.sp) },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                onConfirm()
+            }) { Text(confirmText, color = ui.warn) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消", color = ui.sub) }
+        },
+    )
 }
 
 /**
@@ -1687,7 +1770,7 @@ private fun Hint(text: String, color: Color) {
  * 原来「清空这份记录」「清空自定义规则」都是一击即清、没有撤销，手指滑一下就没了。
  */
 @Composable
-private fun DestructiveButton(
+internal fun DestructiveButton(
     text: String,
     confirmTitle: String,
     confirmBody: String,
@@ -1699,20 +1782,40 @@ private fun DestructiveButton(
     var ask by remember { mutableStateOf(false) }
     ActionButton(text, { ask = true }, modifier, onCard = onCard)
     if (ask) {
-        AlertDialog(
-            onDismissRequest = { ask = false },
-            title = { Text(confirmTitle, fontSize = 15.sp) },
-            text = { Text(confirmBody, fontSize = 13.sp) },
-            confirmButton = {
-                TextButton(onClick = {
-                    ask = false
-                    onConfirm()
-                }) { Text(confirmText, color = LocalUi.current.warn) }
-            },
-            dismissButton = {
-                TextButton(onClick = { ask = false }) { Text("取消") }
-            },
-        )
+        ConfirmDialog(confirmTitle, confirmBody, confirmText, onConfirm) { ask = false }
+    }
+}
+
+/**
+ * 文字型危险动作：和 DestructiveButton 同一套确认，只是外观是小号文字链接。
+ *
+ * 之前「清零今日统计」「清零」跳过次数、「移除」一条规则都是裸 clickable 一击生效，
+ * 12sp 的小字配上手滑，删了就找不回来。
+ */
+@Composable
+internal fun ConfirmTextLink(
+    text: String,
+    confirmTitle: String,
+    confirmBody: String,
+    modifier: Modifier = Modifier,
+    color: Color? = null,
+    confirmText: String = "确定",
+    onClickLabel: String? = null,
+    onConfirm: () -> Unit,
+) {
+    val ui = LocalUi.current
+    var ask by remember { mutableStateOf(false) }
+    Text(
+        text,
+        fontSize = 12.sp,
+        color = color ?: ui.accent,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable(role = Role.Button, onClickLabel = onClickLabel ?: text) { ask = true }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    )
+    if (ask) {
+        ConfirmDialog(confirmTitle, confirmBody, confirmText, onConfirm) { ask = false }
     }
 }
 
@@ -1796,15 +1899,14 @@ private fun RuleRow(text: String, onRemove: () -> Unit) {
     ) {
         Text(text, fontSize = 13.sp, color = ui.text, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(10.dp))
-        Text(
-            "移除",
-            fontSize = 12.sp,
+        ConfirmTextLink(
+            text = "移除",
+            confirmTitle = "移除这条规则",
+            confirmBody = text,
+            confirmText = "确定移除",
             color = ui.warn,
-            modifier = Modifier
-                // 12sp 文字的实际热区只有 ~17dp，误触就是直接删条目：至少撑到 48dp
-                .minimumInteractiveComponentSize()
-                .clickable(role = Role.Button, onClickLabel = "移除 $text") { onRemove() }
-                .padding(horizontal = 8.dp, vertical = 12.dp),
+            onClickLabel = "移除 $text",
+            onConfirm = onRemove,
         )
     }
 }
@@ -2601,7 +2703,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
     }
 
     if (message.isNotEmpty()) {
-        Hint(message, ui.warn)
+        Hint(message, toneOf(message))
         Spacer(Modifier.height(12.dp))
     }
 
@@ -2693,14 +2795,14 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("今日 $skipCount 次跳过 · 拦下 $shakeCount 次摇一摇", fontSize = 12.sp, color = ui.sub)
             Spacer(Modifier.weight(1f))
-            Text(
-                "清零",
-                fontSize = 12.sp,
+            ConfirmTextLink(
+                text = "清零",
+                confirmTitle = "清零今日统计",
+                confirmBody = "只重置今天的跳过与摇一摇拦截次数，配置与名单不受影响。",
+                confirmText = "确定清零",
                 color = ui.sub,
-                modifier = Modifier.clickable(
-                    role = Role.Button,
-                    onClickLabel = "清零今日统计",
-                ) {
+                onClickLabel = "清零今日统计",
+                onConfirm = {
                     prefs.resetSkipStats()
                     skipCount = 0
                     shakeCount = 0
