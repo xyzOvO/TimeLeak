@@ -3,6 +3,7 @@ package com.chengliu.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -375,6 +376,13 @@ private fun AppRoot(
                     section = page,
                     onBack = { page = "home" },
                     onCheckUpdate = { checkUpdate() },
+                    onOpenSource = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(UpdateConfig.REPO_URL)),
+                            )
+                        }
+                    },
                     onShareLink = {
                         val info = UpdateManager.cached(appPrefs)
                         if (info == null) {

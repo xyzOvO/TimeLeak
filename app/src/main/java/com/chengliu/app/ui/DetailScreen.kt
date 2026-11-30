@@ -114,6 +114,7 @@ fun DetailScreen(
     onCopyLink: () -> Unit = {},
     autoCheck: Boolean = true,
     onAutoCheckChange: (Boolean) -> Unit = {},
+    onOpenSource: () -> Unit = {},
 ) {
     val ui = LocalUi.current
     val ctx = LocalContext.current
@@ -576,6 +577,7 @@ fun DetailScreen(
                 onCopyLink = onCopyLink,
                 autoCheck = autoCheck,
                 onAutoCheckChange = onAutoCheckChange,
+                onOpenSource = onOpenSource,
                 releaseInfo = remember { com.chengliu.app.update.UpdateManager.cached(prefs) },
             )
 
@@ -1530,6 +1532,7 @@ private fun AboutPage(
     onCopyLink: () -> Unit = {},
     autoCheck: Boolean = true,
     onAutoCheckChange: (Boolean) -> Unit = {},
+    onOpenSource: () -> Unit = {},
     releaseInfo: com.chengliu.app.update.ReleaseInfo? = null,
 ) {
     Card {
@@ -1563,6 +1566,12 @@ private fun AboutPage(
         SectionLabel("关于")
         Note("Time Leak ${BuildConfig.VERSION_NAME}")
         Spacer(Modifier.height(8.dp))
+        Note("以 GPL-3.0 发布：可自由使用、修改、分发；二次分发须同样以 GPL-3.0 开放源码并保留版权声明。完整源码与许可证见项目主页。")
+        Spacer(Modifier.height(6.dp))
+        Note("Copyright (C) 2026 xyzOvO")
+        Spacer(Modifier.height(10.dp))
+        ActionButton("项目主页 / 许可证", onOpenSource, onCard = true)
+        Spacer(Modifier.height(10.dp))
         Note("内置规则中的公开名单部分取自 anti-AD（GPL-3.0），只取域名清单，不含其代码，权利归原作者；订阅内容权利归各自作者。")
     }
     Spacer(Modifier.height(12.dp))

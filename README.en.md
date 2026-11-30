@@ -7,7 +7,7 @@ Open-source Android tool · No account · No server · No tracking
 > **Time Leak is and will always be free and open source.** If you paid for it anywhere, you were scammed — request a refund immediately. Any paid build is a re-packaged fraud and has nothing to do with this project.
 
 > [!NOTE]
-> Licensed under **MIT**; keep the copyright notice when reusing code. This is a **personal Android app** with no affiliation, partnership, or authorization from any ad platform or app store. Platform names are used only to identify sources. The **app UI is Chinese only**; this English README is documentation only.
+> Licensed under **GPL-3.0**: you may use, modify and redistribute freely, but **any redistribution must also be open-sourced under GPL-3.0** with the copyright notice kept; commercial use is bound by the same terms. This is a **personal Android app** with no affiliation, partnership, or authorization from any ad platform or app store. Platform names are used only to identify sources. The **app UI is Chinese only**; this English README is documentation only.
 
 📲 [Download](#-download) · ✨ [Features](#-features) · 🖼 [Screenshots](#-screenshots) · 🎯 [Rules & Tiers](#-rules--tiers) · 🛠 [Build](#-build) · ❓ [FAQ](#-faq) · 🧩 [How it works](#-how-it-works) · ⚖️ [Privacy & Compliance](#-privacy--compliance) · 📄 [License](#-license)
 
@@ -289,10 +289,20 @@ A: The app's scope is lightweight filtering + splash skipping. DNS-only already 
 - Only three integers are persisted: today's query count / block count / bypass count, reset daily.
 - Service names and sample domains in the "block log" live in memory only, cleared on app exit, and can be cleared anytime on that page.
 - The public portion of built-in rules is taken from **anti-AD (GPL-3.0)** as a domain list only (no code), rights to original authors; the rest is hand-curated. Subscription content belongs to its authors.
-- Licensed under **MIT**; platform names and trademarks belong to their respective owners.
+- Licensed under **GPL-3.0**; platform names and trademarks belong to their respective owners.
 
 ---
 
 ## 📄 License
 
-[MIT](LICENSE) © 2026 xyzOvO
+[GPL-3.0](LICENSE) © 2026 xyzOvO
+
+The complete source is this repository. When distributing binaries such as the APK, provide the repository URL as well (GPL-3.0 §6 requirement for binary distribution).
+
+Versions up to and including v1.6.0 were released under **MIT**; that grant is irrevocable. The switch to GPL-3.0 applies to later versions only.
+
+### Acknowledgements
+
+- **LiTiaotiao (李跳跳)** by 「大小姐李跳跳」: the first tool that made "let an accessibility service perform the tap the user was going to make anyway" work at scale. It stopped updating indefinitely in August 2023 after a lawyer's letter. This project was inspired by it.
+- **anti-AD**: source of the public portion of the built-in rules.
+- One position we agree with: **monetization should not be at odds with user experience**. Advertising is a legitimate business model; shrinking the close button, greying it out, or turning it into a mis-tap trap is not.

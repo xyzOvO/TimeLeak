@@ -6,6 +6,8 @@ package com.chengliu.app.update
  */
 object UpdateConfig {
     const val APP_NAME = "Time Leak"
+    /** 项目主页：GPL-3.0 要求二进制分发时提供源码获取地址，关于页跳这里。 */
+    const val REPO_URL = "https://github.com/xyzOvO/TimeLeak"
     const val GITHUB_RAW = "https://raw.githubusercontent.com/xyzOvO/TimeLeak/main/update.json"
     const val JSDELIVR = "https://cdn.jsdelivr.net/gh/xyzOvO/TimeLeak@main/update.json"
     val SOURCES = listOf(GITHUB_RAW, JSDELIVR)
