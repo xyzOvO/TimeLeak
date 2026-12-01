@@ -2,6 +2,9 @@ package com.chengliu.app.core
 
 import java.util.Locale
 
+/** 单条通配规则允许的 * 上限；再多会在热路径上形成指数级回溯（ReDoS）。 */
+private const val MAX_WILDCARDS_PER_RULE = 4
+
 /** 归一化一条域名规则；不是域名就丢掉。 */
 fun normalizeDomain(raw: String): String? {
     var s = raw.trim().lowercase(Locale.ROOT)
@@ -57,14 +60,23 @@ object RuleParser {
         if (text.isBlank()) return ParsedRules(emptyList(), emptyList())
         val blocked = ArrayList<String>()
         val allowed = ArrayList<String>()
+        val skipped = ArrayList<Int>()
+        var lineNo = 0
         for (raw in text.lineSequence()) {
+            lineNo++
             val line = raw.trim()
             if (line.isEmpty()) continue
+            // 注释行不算「跳过」：它们本来就不期待产出域名。
+            if (line.startsWith("#") || line.startsWith("!") || line.startsWith(";")) continue
             val isAllow = line.startsWith("@@")
-            val d = toDomain(if (isAllow) line.substring(2) else line) ?: continue
+            val d = toDomain(if (isAllow) line.substring(2) else line)
+            if (d == null) {
+                skipped.add(lineNo)
+                continue
+            }
             if (isAllow) allowed.add(d) else blocked.add(d)
         }
-        return ParsedRules(blocked, allowed)
+        return ParsedRules(blocked, allowed, skipped)
     }
 
     fun parse(text: String): List<String> = parseBoth(text).blocked
@@ -82,6 +94,16 @@ object RuleParser {
         }
 
         // Clash / Surge 规则集：DOMAIN-SUFFIX,host,REJECT / DOMAIN,host
+        // DOMAIN-KEYWORD 必须单独处理：它是「域名包含关键词」，不是「等于某域名」。
+        // 早先被通用 DOMAIN 分支吞掉后降级成精确域名，doubleclick.net 这类关键词
+        // 只能拦主域、漏掉 ads.doubleclick.net —— 语义静默缩水。
+        if (s.startsWith("DOMAIN-KEYWORD", ignoreCase = true)) {
+            val parts = s.split(',')
+            if (parts.size < 2) return null
+            val kw = normalizeDomain(parts[1].trim().trim('\'', '"')) ?: return null
+            // 关键词可出现在域名任意位置，包成前后通配；非法/无点关键词仍丢弃。
+            return "*$kw*"
+        }
         if (s.startsWith("DOMAIN", ignoreCase = true)) {
             val parts = s.split(',')
             if (parts.size < 2) return null
@@ -117,7 +139,12 @@ object RuleParser {
 }
 
 /** 解析结果：拦什么、放什么，一次读文件就分好。 */
-data class ParsedRules(val blocked: List<String>, val allowed: List<String>)
+data class ParsedRules(
+    val blocked: List<String>,
+    val allowed: List<String>,
+    /** 解析失败的行号（1-based），供订阅格式变化诊断；注释 / 空行不计入。 */
+    val skipped: List<Int> = emptyList(),
+)
 
 /**
  * 后缀匹配：从最具体的子域逐级向上，同级白名单优先于黑名单。
@@ -136,8 +163,8 @@ class RuleEngine {
         val custom: Set<String>,
         val subscription: Set<String>,
         val allowed: Set<String>,
-        /** `*.foo.com` 只匹配子域，不匹配 foo.com 本身。 */
-        val prefixWildcard: Set<String>,
+        /** `*.foo.com` 只匹配子域，不匹配 foo.com 本身；值记真实来源，别一律报 BUILTIN。 */
+        val prefixWildcard: Map<String, RuleSource>,
         /** 含中间/后缀 * 的规则，编译成正则（危险但必需，否则静默丢规则）。 */
         val wildcardBlock: List<Pair<Regex, RuleSource>>,
         val wildcardAllow: List<Regex>,
@@ -146,7 +173,7 @@ class RuleEngine {
     )
 
     @Volatile
-    private var snapshot = Rules(emptySet(), emptySet(), emptySet(), emptySet(), emptySet(), emptyList(), emptyList(), emptySet())
+    private var snapshot = Rules(emptySet(), emptySet(), emptySet(), emptySet(), emptyMap(), emptyList(), emptyList(), emptySet())
 
     fun replace(
         builtinDomains: Collection<String>,
@@ -160,11 +187,19 @@ class RuleEngine {
         val sub = norm(subscriptionDomains)
         val allow = norm(allowlist)
         // 从所有集合里抽出通配规则：*. 前缀单独存，其余编译成正则。
-        val prefix = HashSet<String>()
+        val prefix = HashMap<String, RuleSource>()
         val wBlock = ArrayList<Pair<Regex, RuleSource>>()
         for ((set, src) in listOf(b to RuleSource.BUILTIN, c to RuleSource.CUSTOM, sub to RuleSource.SUBSCRIPTION)) {
             for (d in set) {
-                if (d.startsWith("*.")) { prefix.add(d.substring(2)); continue }
+                if (d.startsWith("*.")) {
+                    // 同名前缀规则被多来源包含时，优先级 BUILTIN > CUSTOM > SUBSCRIPTION，
+                    // 与下方精确规则的判序保持一致。
+                    if (!prefix.containsKey(d.substring(2))) prefix[d.substring(2)] = src
+                    continue
+                }
+                // 多星规则直接丢弃：*→.* 无上限时热路径上是回溯炸弹，少拦优于卡死。
+                // DOMAIN-KEYWORD 转出来的是前后各一颗星（2 颗），仍在允许范围内。
+                if (d.count { it == '*' } > MAX_WILDCARDS_PER_RULE) continue
                 if (d.contains('*')) wBlock.add(wildcardRegex(d) to src)
             }
         }
@@ -172,6 +207,7 @@ class RuleEngine {
         val allowPrefix = HashSet<String>()
         for (d in allow) {
             if (d.startsWith("*.")) { allowPrefix.add(d.substring(2)); continue }
+            if (d.count { it == '*' } > MAX_WILDCARDS_PER_RULE) continue
             if (d.contains('*')) wAllow.add(wildcardRegex(d))
         }
         snapshot = Rules(
@@ -183,10 +219,24 @@ class RuleEngine {
         )
     }
 
-    /** 把含 * 的域名编译成锚定正则：* -> 任意字符，其余点号转义。 */
+    /**
+     * 把含 * 的域名编译成锚定正则。
+     * - 首尾的 * 表示关键词可出现在任意子域片段（DOMAIN-KEYWORD），允许跨点号 → `.*`；
+     * - 中间的 * 只匹配单个标签片段（ad-*.com 不该命中 ad-foo.bar.com）→ `[^.]*`。
+     * 两端锚定 ^$ 保证不会子串误命中。
+     */
     private fun wildcardRegex(pattern: String): Regex {
         val sb = StringBuilder("^")
-        for (ch in pattern) sb.append(if (ch == '*') ".*" else Regex.escape(ch.toString()))
+        val last = pattern.length - 1
+        for (i in pattern.indices) {
+            val ch = pattern[i]
+            if (ch != '*') {
+                sb.append(Regex.escape(ch.toString()))
+                continue
+            }
+            // 首尾星跨点号；中间星限制在单个标签内，消除跨点号误匹配与回溯面。
+            sb.append(if (i == 0 || i == last) ".*" else "[^.]*")
+        }
         sb.append('$')
         return Regex(sb.toString(), RegexOption.IGNORE_CASE)
     }
@@ -197,7 +247,7 @@ class RuleEngine {
         while (cursor != null) {
             if (s.allowed.contains(cursor)) return true
             val cur = cursor
-            if (s.allowPrefix.any { cur != it && cur.endsWith(".$it") }) return true
+            if (s.allowPrefix.any { cur.endsWith(".$it") }) return true
             val dot = cur.indexOf('.')
             if (dot < 0) break
             val next = cursor.substring(dot + 1)
@@ -217,9 +267,10 @@ class RuleEngine {
             if (s.builtin.contains(cursor)) return Verdict(cursor, RuleSource.BUILTIN)
             if (s.custom.contains(cursor)) return Verdict(cursor, RuleSource.CUSTOM)
             if (s.subscription.contains(cursor)) return Verdict(cursor, RuleSource.SUBSCRIPTION)
-            // *.foo.com 只命中子域，不命中 foo.com 本身
-            if (cursor.length < d.length && s.prefixWildcard.contains(cursor)) {
-                return Verdict("*.$cursor", RuleSource.BUILTIN)
+            // *.foo.com 只命中子域，不命中 foo.com 本身；来源按真实来源上报。
+            val pwSrc = s.prefixWildcard[cursor]
+            if (cursor.length < d.length && pwSrc != null) {
+                return Verdict("*.$cursor", pwSrc)
             }
             val dot = cursor.indexOf('.')
             if (dot < 0) break

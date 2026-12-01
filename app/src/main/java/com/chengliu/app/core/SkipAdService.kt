@@ -51,6 +51,7 @@ class SkipAdService : AccessibilityService() {
     private var ruleLoader = newRuleLoader()
 
     /** 规则线程池：destroy 后同实例可能被重新 bind，池子已经 shutdown，用前必须确认活着。 */
+    @Synchronized
     private fun ruleRunner(): java.util.concurrent.ExecutorService {
         val cur = ruleLoader
         if (!cur.isShutdown) return cur
@@ -73,6 +74,7 @@ class SkipAdService : AccessibilityService() {
      * [onDestroy] 已经 shutdownNow 的线程池不会自己复活，所以每次派活前确认还活着，
      * 关了就新起一个 —— 否则 rebind 之后扫描整段静默（真机踩过：连续十余条「线程已关闭」）。
      */
+    @Synchronized
     private fun worker(): java.util.concurrent.ExecutorService {
         val w = scanWorker
         if (!w.isShutdown) return w
@@ -345,6 +347,9 @@ class SkipAdService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // rebind 可能复用同一个实例：onDestroy 置过的 destroyed 必须在这里复位，
+        // 否则 scan() 首行的 `if (destroyed) return` 会让重连后的跳广告永久静默。
+        destroyed = false
         // 系统设置里「已开启」不等于服务真的连上了（OEM 省电策略会假绑定）。
         // 只有走到这里，才说明本进程确实收到了系统的绑定，界面据此显示「正在工作」。
         stateToken = SkipAdState.onConnected()
@@ -392,7 +397,12 @@ class SkipAdService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
+        if (destroyed) return
         SkipAdState.lastEventAt = System.currentTimeMillis()
+        // ROM 反复解绑/重绑时不一定重新走 onServiceConnected，但事件还在来。
+        // 事件到达本身就证明服务在跑：自愈认领令牌，替代旧的「60 秒内有事件就算连着」。
+        // 更新 stateToken，保证 onDestroy 能凭它清掉这一份令牌，不会残留。
+        if (!SkipAdState.connected) stateToken = SkipAdState.onConnected()
         // 事件过滤：只认下面四类。通知、公告、触摸探索等一律不触发任何树遍历。
         val type = e.eventType
         if (type != AccessibilityEvent.TYPE_VIEW_CLICKED &&
@@ -836,7 +846,9 @@ class SkipAdService : AccessibilityService() {
                     GeoPlan(guessMode)
                 }
                 when {
-                    realPkg == packageName || isSkipPkg(realPkg) -> {
+                    realPkg == packageName || shouldAbortAsSelf(
+                        isSkipPkg(realPkg), INSTALLER_PKGS.contains(realPkg), extraInstall, observe
+                    ) -> {
                         abortResult = BeatResult.SELF
                         abortNote = "窗口属于系统或本应用"
                     }
@@ -972,6 +984,14 @@ class SkipAdService : AccessibilityService() {
 
     /** 扫描的第二段（主线程）：树已经取好，这里做策略、匹配、点击，并统一收尾。 */
     private fun finishScan(t: TreeRead) {
+        // onDestroy 之后主线程队列里可能还排着这条回调（匿名 lambda 不在 removeCallbacks
+        // 名单里）。服务已不在、节点句柄随时失效，直接回收节点退出，别再点任何东西。
+        if (destroyed) {
+            scanNodes.forEach { n -> runCatching { recycleNode(n) } }
+            scanNodes.clear()
+            scanning = false
+            return
+        }
         // 用「此刻」而不是派发时刻：取树在 worker 上跑，回来时 windowAt 可能已经被新的
         // 窗口事件重置过，拿派发时刻算年龄会得到负数（真机日志出现过 开屏窗=-1ms）。
         // 必须与 windowAt 同源（System.currentTimeMillis），不能用 elapsedRealtime。
@@ -1012,6 +1032,13 @@ class SkipAdService : AccessibilityService() {
                 }
                 return
             }
+            // 场景字段必须在任何点击之前就位。scanInstall / scanExtra 会直接调 click()，
+            // 而 click() 的二次验证走 canReanchor，读的就是 scanScreenW/H；
+            // 早先这几行排在扫描分支之后，导致附加动作/安装拦截命中时用的是上一轮残留值，
+            // screenW=0 时 canReanchor 直接 false，本该放行的重定位被误拒。
+            scanInSplash = inPoll
+            scanScreenW = screen.width()
+            scanScreenH = screen.height()
             // 安装器窗口：只跑安装弹窗拦截，不参与广告策略判定。
             if (INSTALLER_PKGS.contains(realPkg)) {
                 android.util.Log.i("SkipAd", "安装器扫描 $realPkg 节点=${refs.size}")
@@ -1088,9 +1115,6 @@ class SkipAdService : AccessibilityService() {
             // 开屏场景按整个 12 秒窗口算（倒计时结束后才出现的按钮也属于开屏），
             // 但订阅 / 文本推断只在前 9 秒做，两者不能混为一谈。
             val inTextWindow = inPoll && windowAge <= SPLASH_TEXT_MS
-            scanInSplash = inPoll
-            scanScreenW = screen.width()
-            scanScreenH = screen.height()
             android.util.Log.i(
                 "SkipAd",
                 "扫描 $realPkg 节点=${refs.size} 开屏窗=${windowAge}ms 策略=${policy.mode} " +
@@ -2844,12 +2868,12 @@ object SkipAdState {
 
     fun onDisconnected(token: Int) {
         if (liveToken == token) liveToken = 0
+        // 不清 lastEventAt：它是「最近一次收到界面事件」的诊断事实，供界面展示。
+        // 但它绝不能再参与 connected 判定——否则服务销毁后 60 秒内 UI 仍显示
+        // 「正在工作」（Health / DetailScreen / ExtraPages 三处消费方都被骗）。
     }
 
-    /**
-     * 服务是否真的在跑。除了实例令牌，还认最近 60 秒内收到过界面事件：
-     * 部分 ROM 反复解绑/重绑时不一定重新走 onServiceConnected，但事件一直在来。
-     */
+    /** 服务是否真的在跑：只认实例令牌，不再用「最近事件时间」猜。 */
     val connected: Boolean
-        get() = liveToken != 0 || System.currentTimeMillis() - lastEventAt < 60_000L
+        get() = liveToken != 0
 }

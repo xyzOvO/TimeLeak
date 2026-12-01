@@ -104,4 +104,74 @@ class RuleEngineTest {
         assertEquals(RuleSource.CUSTOM, e.decide("custom.example")?.source)
         assertEquals(RuleSource.SUBSCRIPTION, e.decide("x.sub.example")?.source)
     }
+
+    // ---- 2026-12-01 全量审计修复回归 ----
+
+    @Test
+    fun singleStarWildcardStillMatches() {
+        // 修多星上限/DOMAIN-KEYWORD 后，原有单星命中语义必须一字不差
+        val e = RuleEngine()
+        e.replace(listOf("adserver.*", "ad-*.com", "log.*.hunantv.com"), emptyList(), emptyList(), emptyList())
+        assertNotNull(e.decide("adserver.tracker.cn"))
+        assertNotNull(e.decide("ad-foo.com"))
+        assertNotNull(e.decide("log.xyz.hunantv.com"))
+        assertNull(e.decide("normal.example.com"))
+    }
+
+    @Test
+    fun manyStarWildcardIsDroppedInsteadOfBacktracking() {
+        // BUG-1：* 编译成 .* 且无数量上限，多星规则在热路径上形成回溯面。
+        // 修法：超过阈值直接丢弃（少拦优于误拦 + 卡死 DNS）。
+        val e = RuleEngine()
+        e.replace(listOf("a*a*a*a*a*a*a*a*a*b.com"), emptyList(), emptyList(), emptyList())
+        assertNull(e.decide("aaaaaaaaaa.com"))
+        assertNull(e.decide("axaxaxaxaxaxaxaxab.com"))
+    }
+
+    @Test
+    fun prefixWildcardReportsItsRealSource() {
+        // BUG-3：*.foo.com 命中一律上报 BUILTIN，自定义/订阅来源被吞
+        val custom = RuleEngine()
+        custom.replace(emptyList(), listOf("*.custom.example"), emptyList(), emptyList())
+        assertEquals(RuleSource.CUSTOM, custom.decide("a.custom.example")?.source)
+        val sub = RuleEngine()
+        sub.replace(emptyList(), emptyList(), listOf("*.sub.example"), emptyList())
+        assertEquals(RuleSource.SUBSCRIPTION, sub.decide("a.sub.example")?.source)
+    }
+
+    @Test
+    fun domainKeywordBecomesContainsWildcard() {
+        // BUG-5：DOMAIN-KEYWORD 被通用 DOMAIN 分支吞成精确域名，语义从「包含」降级为「等于」
+        val parsed = RuleParser.toDomain("DOMAIN-KEYWORD,doubleclick.net")
+        assertEquals("*doubleclick.net*", parsed)
+        val e = RuleEngine()
+        e.replace(listOf(parsed!!), emptyList(), emptyList(), emptyList())
+        assertNotNull(e.decide("ads.doubleclick.net"))
+        assertNotNull(e.decide("doubleclick.net"))
+    }
+
+    @Test
+    fun keywordWithoutDotIsRejected() {
+        assertNull(RuleParser.toDomain("DOMAIN-KEYWORD,ad"))
+    }
+
+    @Test
+    fun parseBothReportsSkippedLineNumbers() {
+        // OPT-3：非法行静默丢弃，订阅格式变了只能看到总数变化，无法定位到行
+        val text = """
+            ||good.example.com^
+            # 注释
+            PROCESS-NAME,ad.exe
+            a b.com
+            ||also-good.example.org^
+        """.trimIndent()
+        val p = RuleParser.parseBoth(text)
+        assertTrue(p.blocked.contains("good.example.com"))
+        assertTrue(p.blocked.contains("also-good.example.org"))
+        assertTrue(p.skipped.contains(3)) // PROCESS-NAME 非域名规则
+        assertTrue(p.skipped.contains(4)) // a b.com 含空格，非法
+        assertFalse(p.skipped.contains(2)) // 注释行是预期跳过，不算解析失败
+        assertFalse(p.skipped.contains(1))
+        assertFalse(p.skipped.contains(5))
+    }
 }
