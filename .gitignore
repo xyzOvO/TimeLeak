@@ -15,7 +15,9 @@ local.properties
 # Unsigned / old internal builds, logs, screenshots that may contain private data
 澄流-*.apk
 *.log
-docs/
+docs/*
+# 发布记录随版本入库，可追溯
+!docs/release/
 preview/
 
 # Keystore / signing (never commit)
