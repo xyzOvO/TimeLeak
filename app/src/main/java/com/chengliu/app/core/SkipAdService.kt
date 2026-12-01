@@ -1731,7 +1731,11 @@ class SkipAdService : AccessibilityService() {
         for (w in list) {
             if (out.size >= EXTRA_OTHER_MAX) break
             if (android.os.SystemClock.elapsedRealtime() > deadline) break
-            if (runCatching { w.isActive }.getOrDefault(false)) continue
+            // 这里刻意不按 isActive 跳过。腾讯视频的青少年弹窗是独立窗口，
+            // 它自己就是当前活动窗口（isActive=true），而 rootInActiveWindow
+            // 给的是它下面那层 Activity 的树 —— 跳过就等于永远看不到弹窗。
+            // 误点风险由各组独立匹配兜住：matchTeen 要求同组内有提示语、
+            // 且白名单按钮唯一，跨组不会拼凑。
             val r = runCatching { w.root }.getOrNull()
             if (r == null) {
                 // 缺 flagRetrieveInteractiveWindows 时这里会一直命中：非活动窗口拿不到根。
@@ -2688,7 +2692,7 @@ class SkipAdService : AccessibilityService() {
      *
      * 弹窗通常只有一两屏百个节点，补扫又是跨进程读取，不能让它拖慢主链路。
      */
-    const val EXTRA_OTHER_MAX = 4
+    const val EXTRA_OTHER_MAX = 6
 
     /** 单个非活动窗口最多收多少个节点。 */
     const val EXTRA_OTHER_NODES = 40

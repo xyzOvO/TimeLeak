@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 只在 debug 构建里存在的验证用 Activity，不进 release 包。 -->
+    <application>
+        <activity
+            android:name=".dev.TeenMockActivity"
+            android:exported="true"
+            android:label="青少年弹窗模拟" />
+    </application>
+
+</manifest>

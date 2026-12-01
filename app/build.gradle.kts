@@ -13,11 +13,17 @@ android {
         // 保持 33：Android 14+ 对 targetSdk>=34 强制前台服务类型声明，
         // 本地工具类应用无需上架，避开这层兼容分支更稳、也更轻。
         targetSdk = 33
-        versionCode = 38
-        versionName = "1.8.0"
+        versionCode = 39
+        versionName = "1.8.1"
     }
 
     buildTypes {
+        debug {
+            // 让 debug 包独立成 com.chengliu.app.dev，和正式版共存。
+            // 这样正式版的无障碍服务才会把它当成「别的应用」，
+            // 否则本应用的窗口会被 collectOtherWindows 主动跳过，模拟弹窗永远点不到。
+            applicationIdSuffix = ".dev"
+        }
         release {
             // 与 debug 共用同一把本机密钥，保证本地版与后续升级包可互相覆盖。
             // 不开启混淆：本项目无反射依赖，且保持源码可读便于自行审计。
