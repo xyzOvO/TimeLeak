@@ -13,8 +13,8 @@ android {
         // 保持 33：Android 14+ 对 targetSdk>=34 强制前台服务类型声明，
         // 本地工具类应用无需上架，避开这层兼容分支更稳、也更轻。
         targetSdk = 33
-        versionCode = 41
-        versionName = "1.8.3"
+        versionCode = 42
+        versionName = "1.8.4"
     }
 
     buildTypes {
@@ -82,6 +82,13 @@ dependencies {
 
     // 网络请求一律用 Android 自带的 HttpURLConnection，
     // 不引第三方网络库，也不引任何统计、崩溃、推送 SDK。
+    //
+    // Shizuku：让本应用借用 shell 权限注入触摸。腾讯视频这类开屏广告会拒掉
+    // 无障碍通道的注入（dispatchGesture / performAction 都返回成功但页面不动），
+    // shell uid 走 InputManager 的触摸能过 —— 真机用 adb input tap 对比验证过。
+    // provider 是拿 binder 用的，api 只是封装；两者都必须有。
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     // 只用于本机 JVM 单测，不进 APK。
     testImplementation("junit:junit:4.13.2")
