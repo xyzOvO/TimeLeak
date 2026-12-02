@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chengliu.app.BuildConfig
+import com.chengliu.app.export.ObservationBridge
 import com.chengliu.app.core.AppPrefs
 import com.chengliu.app.core.BackupRestore
 import com.chengliu.app.core.BeatResult
@@ -737,6 +739,38 @@ fun PrivacyPage() {
     var confirmAll by remember { mutableStateOf(false) }
     var confirmRuntime by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    // 观察记录导出：取两个 StateFlow 的当前值，不在导出层持有它们。
+    val dnsHits by BlockLog.hits.collectAsState()
+    val scanBeats by ScanLog.items.collectAsState()
+    // 用 holder 存 profile，避免 CreateDocument 回调闭包捕获旧值。
+    val obsProfile = remember { mutableStateOf("standard") }
+
+    val obsExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                .format(Date())
+            val text = ObservationBridge.exportJson(
+                dnsHits = dnsHits,
+                scanBeats = scanBeats,
+                appVersion = BuildConfig.VERSION_NAME,
+                versionCode = BuildConfig.VERSION_CODE,
+                buildType = BuildConfig.BUILD_TYPE,
+                generatedAt = now,
+                packageId = java.util.UUID.randomUUID().toString(),
+                redactionProfile = obsProfile.value,
+                osMajor = android.os.Build.VERSION.SDK_INT,
+            )
+            ctx.contentResolver.openOutputStream(uri)?.use {
+                it.write(text.toByteArray(Charsets.UTF_8))
+            }
+            val label = if (obsProfile.value == "strict") "严格脱敏" else "标准"
+            message = "观察记录已导出（$label，${dnsHits.size} 条拦截 / ${scanBeats.size} 条扫描）"
+        }.onFailure { message = "观察记录导出失败：${it.message}" }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -852,6 +886,32 @@ fun PrivacyPage() {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExButton("导出配置", { exportLauncher.launch("timeleak-backup.json") }, Modifier.weight(1f))
                 ExButton("从备份恢复", { importLauncher.launch(arrayOf("application/json", "*/*")) }, Modifier.weight(1f))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        ExCard {
+            ExLabel("观察记录导出")
+            ExNote("把当前内存里的拦截与扫描观察导成 JSON，供离线分析。只含当次内存快照，不含配置、名单与订阅正文。" +
+                "标准版保留域名与包名；严格版对它们做哈希截断。当前：${dnsHits.size} 条拦截 / ${scanBeats.size} 条扫描。")
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ExButton(
+                    "导出（标准）",
+                    {
+                        obsProfile.value = "standard"
+                        obsExportLauncher.launch("timeleak-observation.json")
+                    },
+                    Modifier.weight(1f),
+                )
+                ExButton(
+                    "导出（严格脱敏）",
+                    {
+                        obsProfile.value = "strict"
+                        obsExportLauncher.launch("timeleak-observation-strict.json")
+                    },
+                    Modifier.weight(1f),
+                )
             }
         }
         Spacer(Modifier.height(12.dp))

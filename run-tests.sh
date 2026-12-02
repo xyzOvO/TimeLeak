@@ -70,6 +70,10 @@ com.chengliu.app.update.UpdateVerifierLogicTest
 com.chengliu.app.update.ShareTextTest
 com.chengliu.app.update.HttpsUrlTest
 com.chengliu.app.ui.ToneTest
+com.chengliu.app.export.RedactionTest
+com.chengliu.app.export.ObservationBuilderTest
+com.chengliu.app.export.ObservationJsonTest
+com.chengliu.app.export.ObservationBridgeTest
 )
 
 exec "$JAVA_HOME/bin/java" -cp "$CP" org.junit.runner.JUnitCore "${TEST_CLASSES[@]}"
