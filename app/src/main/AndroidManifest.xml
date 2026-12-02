@@ -91,6 +91,19 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!--
+            Shizuku 的 binder 通道。它自己带一个 provider，应用要声明同名的这个
+            才能拿到 Shizuku 服务端 binder。authorities 必须带 applicationId 前缀，
+            否则 dev 包和正式包会撞在一起。
+        -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 
 </manifest>

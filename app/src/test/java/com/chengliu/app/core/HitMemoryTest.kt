@@ -1,62 +1,61 @@
 package com.chengliu.app.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+/**
+ * 文字记忆：给没有 resource-id 的跳过按钮（腾讯视频那类）留的加速线索。
+ */
 class HitMemoryTest {
 
     @Test
-    fun remembersPerPackage() {
+    fun rememberTextStoresNormalizedPosition() {
         HitMemory.clear()
-        HitMemory.remember("com.a", "com.a:id/skip")
-        HitMemory.remember("com.b", "com.b:id/count_down")
-        assertEquals("com.a:id/skip", HitMemory.viewIdFor("com.a"))
-        assertEquals("com.b:id/count_down", HitMemory.viewIdFor("com.b"))
+        HitMemory.rememberText("com.example.app", "跳过", 909, 127, 1080, 2400)
+
+        val hint = HitMemory.textHintFor("com.example.app")
+        assertNotNull(hint)
+        assertEquals("跳过", hint!!.text)
+        assertEquals(909f / 1080f, hint.cxPct, 0.0001f)
+        assertEquals(127f / 2400f, hint.cyPct, 0.0001f)
+        HitMemory.clear()
     }
 
     @Test
-    fun laterHitOverwritesEarlier() {
+    fun longTextIsIgnored() {
         HitMemory.clear()
-        HitMemory.remember("com.a", "com.a:id/skip")
-        HitMemory.remember("com.a", "com.a:id/skip_ad")
-        assertEquals("com.a:id/skip_ad", HitMemory.viewIdFor("com.a"))
+        // 广告主自己的标题会换素材，记住它只会误导下一轮。
+        HitMemory.rememberText("com.example.app", "点击跳转详情页面或第三方应用", 10, 10, 1080, 2400)
+        assertNull(HitMemory.textHintFor("com.example.app"))
+        HitMemory.clear()
     }
 
     @Test
-    fun forgetDropsEntry() {
+    fun emptyScreenSizeDoesNotRecord() {
         HitMemory.clear()
-        HitMemory.remember("com.a", "com.a:id/skip")
-        HitMemory.forget("com.a")
-        assertNull(HitMemory.viewIdFor("com.a"))
+        HitMemory.rememberText("com.example.app", "跳过", 100, 100, 0, 0)
+        assertNull(HitMemory.textHintFor("com.example.app"))
+        HitMemory.clear()
     }
 
     @Test
-    fun ignoresBlankAndNull() {
+    fun unknownPackageHasNoHint() {
         HitMemory.clear()
-        HitMemory.remember(null, "com.a:id/skip")
-        HitMemory.remember("com.a", null)
-        HitMemory.remember("", "com.a:id/skip")
-        HitMemory.remember("com.a", "")
-        assertEquals(0, HitMemory.size())
-        assertNull(HitMemory.viewIdFor("com.a"))
+        assertNull(HitMemory.textHintFor("com.never.seen"))
+        HitMemory.clear()
     }
 
     @Test
-    fun ignoresStringsThatAreNotViewIds() {
+    fun clearWipesBothMemoryKinds() {
         HitMemory.clear()
-        // 无障碍树里偶尔会给出没有 ":id/" 的串（纯类名、空壳），记了也用不上。
-        HitMemory.remember("com.a", "android.widget.TextView")
-        assertEquals(0, HitMemory.size())
-    }
+        HitMemory.remember("com.example.app", "com.example.app:id/skip")
+        HitMemory.rememberText("com.example.app", "关闭", 100, 200, 1080, 2400)
 
-    @Test
-    fun boundedAndKeepsNewest() {
         HitMemory.clear()
-        for (i in 0 until 100) HitMemory.remember("pkg$i", "pkg$i:id/skip")
-        assertEquals(64, HitMemory.size())
-        // 最近的（后写入的）必须还在，最老的必须被淘汰。
-        assertEquals("pkg99:id/skip", HitMemory.viewIdFor("pkg99"))
-        assertNull(HitMemory.viewIdFor("pkg0"))
+
+        assertNull(HitMemory.viewIdFor("com.example.app"))
+        assertNull(HitMemory.textHintFor("com.example.app"))
     }
 }

@@ -45,6 +45,7 @@ TEST_CLASSES=(
   com.chengliu.app.core.UpdateCheckerTest
   com.chengliu.app.core.SkipEngineNegationTest
   com.chengliu.app.core.ClickTargetTest
+  com.chengliu.app.core.ExtraRulesInstallTest
   com.chengliu.app.core.ExtraRulesTest
   com.chengliu.app.core.AdRulesCodecTest
   com.chengliu.app.core.ScanPacingTest
@@ -54,8 +55,12 @@ TEST_CLASSES=(
   com.chengliu.app.data.RuleTierTest
   com.chengliu.app.core.HitMemoryTest
   com.chengliu.app.core.HitGeometryTest
+  com.chengliu.app.core.HitMemoryTest
   com.chengliu.app.core.HitRankerTest
   com.chengliu.app.core.EffectVerdictTest
+  com.chengliu.app.core.InstallerPassthroughTest
+  com.chengliu.app.core.SelfPackageTest
+  com.chengliu.app.core.OriginalCircleTest
   com.chengliu.app.core.DeadTargetsTest
   com.chengliu.app.core.SiblingIconScoreTest
   com.chengliu.app.core.MemoryHintTest

@@ -5,6 +5,7 @@
     android:accessibilityFlags="flagReportViewIds|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
     android:description="@string/skip_ad_service_desc"
     android:notificationTimeout="0"
     android:settingsActivity="" />

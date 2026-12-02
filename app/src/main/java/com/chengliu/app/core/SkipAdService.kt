@@ -96,6 +96,9 @@ class SkipAdService : AccessibilityService() {
     @Volatile
     private var lastScanAt = 0L
     private var lastGestureAt = 0L
+
+    /** 上次「记忆直点」的时间。同一个窗口只提前点一次，别连点。 */
+    private var lastMemoryTapAt = 0L
     private var lastBackAt = 0L
     private var lastClickKey = ""
     private var lastClickAt = 0L
@@ -123,6 +126,13 @@ class SkipAdService : AccessibilityService() {
     private var lastSyncAt = 0L
     private var eventCount = 0
     private var isPolling = false
+
+    /**
+     * 存活心跳：真机出现过「进程在、Bound services 在、prefs 开着，但一条日志都不出」的静默。
+     * 只靠事件日志分不清是「没收到事件」还是「收到了但全被闸门挡掉」——那行日志有
+     * eventCount < 20 的限制。这里每 30 秒无条件留一句，用于判断事件链还通不通。
+     */
+    private var beatEvents = 0
 
 
     /** 本次服务实例在 [SkipAdState] 里的令牌，销毁时只清自己。 */
@@ -303,10 +313,15 @@ class SkipAdService : AccessibilityService() {
 
     /** 内容变化事件的短时合并：开屏窗之外的连续变化只扫一次。 */
     private var pendingScanPkg: String? = null
+    // 已经排了一个补扫任务。开屏那几秒内容事件连着来，不能每次都重排，
+    // 否则倒计时永远重置、补扫一次都跑不到。minSdk=26 用不了
+    // Handler.hasCallbacks（API 29），自己记。
+    private var pendingQueued = false
     // 用对象表达式 + this 重排自己：在 Runnable lambda 里直接引用同名 val
     // 会让编译器报「Variable must be initialized」。
     private val pendingScan: Runnable = object : Runnable {
         override fun run() {
+            pendingQueued = false
             val pkg = pendingScanPkg ?: return
             if (!prefs.skipAdEnabled) {
                 pendingScanPkg = null
@@ -322,7 +337,10 @@ class SkipAdService : AccessibilityService() {
                 return
             }
             pendingScanPkg = null
-            scan(pkg, curAct, force = false)
+            // 这一轮是被强制扫描挤出来的补扫，本来就晚了一步，别再让 scanGap
+            // 把它挡回去 —— 真机上跨进程取树偶发卡到 6.6 秒时，一次节流就够
+            // 广告播完。
+            scan(pkg, curAct, force = true)
         }
     }
 
@@ -354,6 +372,9 @@ class SkipAdService : AccessibilityService() {
         // 只有走到这里，才说明本进程确实收到了系统的绑定，界面据此显示「正在工作」。
         stateToken = SkipAdState.onConnected()
         android.util.Log.i("SkipAd", "无障碍服务已连上")
+        // Shizuku 有 binder 但还没授权时问一次。腾讯视频那类广告会拦无障碍
+        // 注入，需要 shell 通道；用户不装 Shizuku 或拒绝授权都只是回到原路径。
+        if (ShizukuInput.available().not()) ShizukuInput.requestPermission()
         // 系统重新绑定成功时补一次保活，避免之后又被省电策略回收。
         SkipGuardService.ensure(this)
         syncFlags()
@@ -370,6 +391,30 @@ class SkipAdService : AccessibilityService() {
         // 补扫一次：窗口是安装器就走拦截，普通应用就走广告扫描。延迟给窗口渲染。
         handler.removeCallbacks(reconnectScan)
         handler.postDelayed(reconnectScan, RECONNECT_SCAN_DELAY_MS)
+        // 存活探针：真机上出现过「进程在、Bound services 在、prefs 开着，却连续几分钟
+        // 一条事件都没有」的静默，强杀进程才恢复。事件驱动的心跳在那种情况下等于哑巴，
+        // 必须有一个不依赖事件的定时器，才能分清是系统不再派发，还是我们自己的代码停摆。
+        handler.removeCallbacks(beatTick)
+        handler.postDelayed(beatTick, BEAT_TICK_MS)
+    }
+
+    /**
+     * 不依赖事件的定时探针，不做任何扫描。
+     *
+     * 正常时闭嘴，只在「长时间收不到任何无障碍事件」时留一条警告 —— 那一刻
+     * 事件驱动的一切日志都已经哑了，这是唯一还能证明进程活着的声音。
+     */
+    private val beatTick = object : Runnable {
+        override fun run() {
+            val gap = System.currentTimeMillis() - SkipAdState.lastEventAt
+            if (gap > BEAT_SILENT_MS) {
+                android.util.Log.w(
+                    "SkipAd",
+                    "静默告警: 已 ${gap}ms 未收到无障碍事件 扫描中=$scanning 累计事件=$beatEvents",
+                )
+            }
+            handler.postDelayed(this, BEAT_TICK_MS)
+        }
     }
 
     /** 服务重连后的补扫：专门兜住「安装框弹出时服务被踢、重连后无事件」的场景。 */
@@ -385,7 +430,7 @@ class SkipAdService : AccessibilityService() {
                     lastInstallAt = 0L
                     handleInstallWindow(pkg, now)
                 }
-            } else if (prefs.skipAdEnabled && pkg != packageName && !isSkipPkg(pkg)) {
+            } else if (prefs.skipAdEnabled && !isSelfPackage(pkg, packageName) && !isSkipPkg(pkg)) {
                 windowAt = now
                 windowFresh = true
                 scan(pkg, "", force = true)
@@ -416,6 +461,7 @@ class SkipAdService : AccessibilityService() {
             android.util.Log.i("SkipAd", "事件 type=$type pkg=${e.packageName}")
         }
         val now = System.currentTimeMillis()
+        beatEvents++
         // 安装拦截是「附加动作」里的独立开关（blockInstall），不是广告跳过的子功能。
         // 必须在 skipAdEnabled 闸门之前分流：否则只开安装拦截、没开广告跳过时，
         // 下面那个 return 会把所有安装器事件挡掉，拦截 100% 失效。
@@ -465,7 +511,7 @@ class SkipAdService : AccessibilityService() {
                 // 系统 UI 会持续发内容变化（状态栏时钟、通知），如果放它进来，
                 // curPkg 会在 App 和 systemui 之间来回翻，每次切换都把点击计数
                 // 清零，防连点的保护就废了。桌面同理。
-                if (pkg == packageName || pkg == "com.android.systemui") return
+                if (isSelfPackage(pkg, packageName) || pkg == "com.android.systemui") return
                 if (isSkipPkg(pkg)) return
                 // 兜底：无障碍服务如果是在 App 已经在前台之后才连上的
                 // （重装、系统回收、手动开启都是这种情况），就再也收不到
@@ -510,8 +556,12 @@ class SkipAdService : AccessibilityService() {
      * 免得用户就停在桌面上时无休止地空转。
      */
     private fun scheduleLauncherRetry(pkg: String, winPkg: String, now: Long) {
-        if (!isSkipPkg(winPkg)) return
-        if (pkg == packageName || isSkipPkg(pkg)) return
+        // winPkg 是窗口根节点的包名。它除了桌面 / 系统窗口，还可能是本应用的另一个包
+        // ——dev 包和正式包互认对方为自己。真机复现：事件包名已经是腾讯视频，
+        // root 还指着上一个窗口（本应用），整轮判 SELF 后因为这里只放行 isSkipPkg
+        // 而永不重试，开屏从头到尾没人扫。自己包同样是过渡窗口，得让它重扫。
+        if (!isSkipPkg(winPkg) && !isSelfPackage(winPkg, packageName)) return
+        if (isSelfPackage(pkg, packageName) || isSkipPkg(pkg)) return
         if (launcherRetryCount >= LAUNCHER_RETRY_MAX) return
         if (now - launcherRetryAt < LAUNCHER_RETRY_GAP_MS) return
         launcherRetryAt = now
@@ -565,7 +615,7 @@ class SkipAdService : AccessibilityService() {
         }
         curPkg = pkg
         curAct = act
-        if (pkg == packageName || isSkipPkg(pkg)) {
+        if (isSelfPackage(pkg, packageName) || isSkipPkg(pkg)) {
             stopPolling()
             return
         }
@@ -610,6 +660,13 @@ class SkipAdService : AccessibilityService() {
             // 换窗口时清掉，避免观察记录去重表无界增长。
             lastRecordAt.clear()
             startPolling()
+        } else if (!isPolling && windowAt != 0L && now - windowAt <= SPLASH_POLL_MS) {
+            // 不是「新进一个应用」，但开屏窗还开着 —— 典型是刚从本应用或系统框
+            // 回来，也可能是窗口事件晚到。这时要是不接上轮询，就只剩被动等事件：
+            // 腾讯视频开屏前 3.4 秒一个内容变化事件都不发，等它发的时候按钮都快
+            // 消失了，点下去只能判「无效」。这里不重置 windowAt，配额和冷却都不动，
+            // 只把轮询接上，不会多出一次点击机会。
+            startPolling()
         }
         scan(pkg, act, force = true)
     }
@@ -646,7 +703,7 @@ class SkipAdService : AccessibilityService() {
     private fun autoPoll(): Boolean {
         val pkg = curPkg ?: return false
         if (!prefs.skipAdEnabled) return false
-        if (isSkipPkg(pkg) || pkg == packageName) return false
+        if (isSkipPkg(pkg) || isSelfPackage(pkg, packageName)) return false
         if (sessionClicks >= MAX_SESSION_CLICKS) return false
         val now = System.currentTimeMillis()
         if (now - windowAt > SPLASH_POLL_MS) return false
@@ -704,7 +761,7 @@ class SkipAdService : AccessibilityService() {
      * 拆开之后：主线程仍独占全部点击与状态，取的只是换个线程读。
      */
     private fun scan(pkg: String, activity: String?, force: Boolean) {
-        if (pkg == packageName) return
+        if (isSelfPackage(pkg, packageName)) return
         // 安装器在 SKIP_PKGS 里（扫广告没意义），只有开了安装拦截才放行。
         if (isSkipPkg(pkg) && !(extraInstall && INSTALLER_PKGS.contains(pkg))) return
         if (destroyed) return
@@ -720,7 +777,21 @@ class SkipAdService : AccessibilityService() {
         }
         if (scanning) {
             // content-changed 触发的重复扫描不记心跳，否则列表会被「被节流合并」刷满。
-            if (force) beat(now, pkg, 0, 0, BeatStage.SKIPPED, BeatResult.THROTTLED, "上一次扫描还没结束")
+            // 但强制扫描不能直接扔掉：新窗口的开屏按钮只在这一刻存在。上一轮要是
+            // 卡在跨进程取树里（真机见过 3084ms 的槽位超时），这一轮丢了就只剩被动
+            // 等事件 —— 真机上表现为「开屏窗已经是 3437ms 才扫到第一次」，点下去
+            // 页面早变了，复核只能判「点击无效」再把自己拉黑。记下来，扫完立刻补。
+            if (force) {
+                // 只在还没有待扫任务时排一次。开屏那几秒内容事件是连着来的，
+                // 每次都 removeCallbacks + 重排 80ms 的话，倒计时永远重置，
+                // 补扫一次都跑不到 —— 真机上就是「开屏窗 3.3 秒才第一次扫」。
+                pendingScanPkg = pkg
+                if (!pendingQueued) {
+                    pendingQueued = true
+                    handler.postDelayed(pendingScan, PENDING_SCAN_DELAY_MS)
+                }
+                beat(now, pkg, 0, 0, BeatStage.SKIPPED, BeatResult.THROTTLED, "扫描占位，已排队补扫")
+            }
             return
         }
         // 事件合并的重复扫描节流即可；换窗口的强制扫描是新一轮开屏唯一的
@@ -846,7 +917,7 @@ class SkipAdService : AccessibilityService() {
                     GeoPlan(guessMode)
                 }
                 when {
-                    realPkg == packageName || shouldAbortAsSelf(
+                    isSelfPackage(realPkg, packageName) || shouldAbortAsSelf(
                         isSkipPkg(realPkg), INSTALLER_PKGS.contains(realPkg), extraInstall, observe
                     ) -> {
                         abortResult = BeatResult.SELF
@@ -870,6 +941,31 @@ class SkipAdService : AccessibilityService() {
                         abortNote = "应用策略为不自动点击"
                     }
                     else -> {
+                        // 记忆直点：不等取树，先按上次点中的位置点一下。
+                        // 真机上取树 + 识别要 220~260ms，这段时间广告在照常播放；
+                        // 同一条广告模板位置稳定时先点下去能把这 200 毫秒省掉。
+                        // 点空了也不要紧：后面照常 collect + decide 走完整判定，
+                        // 重复点击由 cooldown 挡住，点错位置由 600/800ms 效果复核兜底。
+                        // 这里还没取到 root，屏幕尺寸只能问 displayMetrics。
+                        if (prefs.memoryAccel && fastPath && scanNodes.isEmpty() &&
+                            now - lastMemoryTapAt > 3000
+                        ) {
+                            val hint = HitMemory.textHintFor(realPkg)
+                            if (hint != null) {
+                                val dm = resources.displayMetrics
+                                val tx = (hint.cxPct * dm.widthPixels).toInt()
+                                val ty = (hint.cyPct * dm.heightPixels).toInt()
+                                if (tx > 0 && ty > 0) {
+                                    lastMemoryTapAt = now
+                                    if (ShizukuInput.tap(tx.toFloat(), ty.toFloat())) {
+                                        android.util.Log.i(
+                                            "SkipAd",
+                                            "记忆直点: $realPkg 「${hint.text}」($tx,$ty)",
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         // 快路径：上一轮在这一页点中过某个控件，就直接按它的 viewId 问系统要节点，
                         // 省掉「把整棵树每个节点的属性都读一遍」那一段（真机实测 ~110ms）。
                         // 拿到的仍是真节点，照样要过 click() 里的全部闸门与二次验证——
@@ -909,7 +1005,25 @@ class SkipAdService : AccessibilityService() {
                                 collect(root, refs, geoCands, plan, 0, screen, deadline, 0, collectDepth)
                             }
                         } else {
-                            collect(root, refs, geoCands, plan, 0, screen, deadline, 0, collectDepth)
+                            // 没有 viewId 记忆时的第二条快路径：按上次点中的文字问系统要节点。
+                            // 腾讯视频的跳过按钮 id 为空，第一版记忆对它完全失效，每次都只能
+                            // 遍历整棵树（真机 220~260ms）+ 重走一遍识别。文字是这类广告里
+                            // 唯一稳定的特征，命中后位置还要对得上，否则当没命中。
+                            val textHint = if (fastPath) HitMemory.textHintFor(realPkg) else null
+                            val textHit = textHint?.let { findTextHit(root, it, screen) }
+                            if (textHit != null) {
+                                scanNodes.add(textHit)
+                                val ref = refOf(textHit, scanNodes.size - 1, screen)
+                                if (ref != null) {
+                                    refs.add(ref)
+                                    fast = true
+                                    fastId = ""
+                                } else {
+                                    collect(root, refs, geoCands, plan, 0, screen, deadline, 0, collectDepth)
+                                }
+                            } else {
+                                collect(root, refs, geoCands, plan, 0, screen, deadline, 0, collectDepth)
+                            }
                         }
                     }
                 }
@@ -1445,6 +1559,14 @@ class SkipAdService : AccessibilityService() {
             }
             return done
         }
+        // 树读不到时（微信 8.0.80 起把整个应用的无障碍树关死，实测 0 节点），
+        // 文字判据无从下手，改走截屏认圆圈。只在「确实空树 + 发图页 + 开关开」时
+        // 触发，树能读到就还是上面的老逻辑，旧版微信行为不变。
+        if (hit == null && extraSendOriginal && realPkg == ExtraRules.WECHAT_PKG &&
+            curAct?.contains("AlbumPreviewUI") == true && refs.isEmpty() && !sendOriginalQuiet
+        ) {
+            probeSendOriginalByShot(now)
+        }
         // 文字轮没命中：有的版本把「查看原图」画在自绘视图里，树里一个字都读不到
         // （真机实测整页 25 个节点，只有底部四个按钮的 desc）。这种情况退到坐标兜底，
         // 但只在「预览页结构完全对上」时才出手，见 ExtraRules.wechatGalleryTap。
@@ -1556,6 +1678,87 @@ class SkipAdService : AccessibilityService() {
         lastExtraClickAt = now
         android.util.Log.i("SkipAd", "查看原图兜底: 按结构点了 ${p.x},${p.y}")
         showExtraToast("已查看原图", now)
+        return true
+    }
+
+    // ---- 截屏兜底：微信 8.0.80+ 无障碍树为空时，从像素认「原图」圆圈 ----
+
+    @Volatile
+    private var shotExec: java.util.concurrent.ExecutorService? = null
+
+    /** 截屏是异步的，靠这个位挡住重入：一次没回来之前不再发起第二次。 */
+    @Volatile
+    private var shotProbeBusy = false
+
+    private var lastShotProbeAt = 0L
+
+    private fun shotExecutor(): java.util.concurrent.ExecutorService {
+        val cur = shotExec
+        if (cur != null && !cur.isShutdown) return cur
+        val fresh = java.util.concurrent.Executors.newSingleThreadExecutor()
+        shotExec = fresh
+        return fresh
+    }
+
+    /**
+     * 截一张图，看「原图」圆圈勾没勾。
+     *
+     * 只在 `scanExtra` 判定「微信 + 发图页 + 开关开 + 树为空」时调用。截到的是
+     * 全屏，分析在后台线程做；拿到结果再切回 handler 发点击，避免在无障碍
+     * 回调线程里直接 dispatchGesture。
+     */
+    private fun probeSendOriginalByShot(now: Long) {
+        if (shotProbeBusy) return
+        if (destroyed) return
+        if (!GalleryShot.supported()) return
+        if (now - lastShotProbeAt < SHOT_PROBE_GAP_MS) return
+        lastShotProbeAt = now
+        shotProbeBusy = true
+        GalleryShot.probe(this, shotExecutor()) { p ->
+            shotProbeBusy = false
+            if (!destroyed && p != null) {
+                if (p.checked) {
+                    android.util.Log.i("SkipAd", "截屏兜底: 原图已勾选 ${p.x},${p.y}")
+                } else {
+                    handler.post {
+                        if (!destroyed) extraTapSendOriginal(p.x, p.y, System.currentTimeMillis())
+                    }
+                }
+            }
+        }
+    }
+
+    /** 按截屏定位到的坐标点一下「原图」圆圈。冷却/去重/配额复用附加动作那一套。 */
+    private fun extraTapSendOriginal(x: Int, y: Int, now: Long): Boolean {
+        val key = "extra:sendorig|tap|$x,$y"
+        val sinceSame = now - (extraSameAt[key] ?: 0L)
+        if (sinceSame < EXTRA_SAME_GAP_MS) {
+            android.util.Log.i("SkipAd", "截屏兜底未执行: 同位置 ${sinceSame}ms 前刚点过")
+            return false
+        }
+        if (now - lastExtraClickAt < EXTRA_CLICK_GAP_MS) {
+            android.util.Log.i("SkipAd", "截屏兜底未执行: 冷却中")
+            return false
+        }
+        if (extraWindowClicks >= EXTRA_MAX_PER_WINDOW) {
+            android.util.Log.i("SkipAd", "截屏兜底未执行: 本窗口配额已用完")
+            return false
+        }
+        val path = Path()
+        path.moveTo(x.toFloat(), y.toFloat())
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 40))
+            .build()
+        if (!dispatchGesture(gesture, null, null)) {
+            android.util.Log.i("SkipAd", "截屏兜底未执行: 手势没派发出去 $x,$y")
+            return false
+        }
+        extraSameAt[key] = now
+        extraWindowClicks++
+        lastExtraClickAt = now
+        lastSendOriginalAt = now
+        android.util.Log.i("SkipAd", "截屏兜底: 勾选原图 $x,$y")
+        showExtraToast("已勾选原图", now)
         return true
     }
 
@@ -1711,6 +1914,39 @@ class SkipAdService : AccessibilityService() {
      * 每个遍历到的节点都登记进 [scanNodes]（扫描结束统一 recycle），
      * Ref 只保存它的下标和纯数据，不持有节点本身。
      */
+    /**
+     * 按文字问系统要节点，位置还得和记忆里对得上。
+     *
+     * `findAccessibilityNodeInfosByText` 走的是系统内部的文本索引，比逐节点遍历
+     * 整棵树快得多。命中后仍然只当作「候选」交给后面的统一判定，
+     * 位置偏了就当这一轮没命中，退回完整扫描。
+     */
+    private fun findTextHit(
+        root: AccessibilityNodeInfo,
+        hint: HitMemory.TextHint,
+        screen: Rect,
+    ): AccessibilityNodeInfo? {
+        val sw = screen.width()
+        val sh = screen.height()
+        if (sw <= 0 || sh <= 0) return null
+        val found = runCatching {
+            root.findAccessibilityNodeInfosByText(hint.text)
+        }.getOrNull() ?: return null
+        var hit: AccessibilityNodeInfo? = null
+        for (n in found) {
+            if (hit != null) continue
+            if (!n.isVisibleToUser) continue
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            if (r.width() <= 0 || r.height() <= 0) continue
+            val dx = kotlin.math.abs(r.left.toFloat() / sw - hint.cxPct)
+            val dy = kotlin.math.abs(r.top.toFloat() / sh - hint.cyPct)
+            if (dx <= 0.10f && dy <= 0.10f) hit = n
+        }
+        found.forEach { if (it !== hit) recycleNode(it) }
+        return hit
+    }
+
     /**
      * 把一个节点读成 [Ref]：只读判定真的会用到的那几项。
      * 三样文本全空、不可见、尺寸为零、或不在屏幕内的节点返回 null。
@@ -1884,7 +2120,21 @@ class SkipAdService : AccessibilityService() {
         for (i in 0 until n) {
             if (android.os.SystemClock.elapsedRealtime() > deadline) return
             if (scanNodes.size >= MAX_VISITED || out.size >= MAX_NODES) return
-            val child = node.getChild(i) ?: continue
+            // 跨进程 getChild 没有超时参数，单次卡死能把整轮拖垮 —— 真机见过一次
+            // 遍历 6611ms（deadline 只在每层进入时检查，拦不住单次 IPC）。这里量
+            // 一下单次耗时，超阈值就记下来并放弃这一层的剩余兄弟：已经采到的节点
+            // 照常返回，总比整轮作废、再拿过期坐标去过期复核强。
+            val childStart = android.os.SystemClock.elapsedRealtime()
+            val child = node.getChild(i)
+            val childMs = android.os.SystemClock.elapsedRealtime() - childStart
+            if (childMs > CHILD_READ_TIMEOUT_MS) {
+                android.util.Log.w(
+                    "SkipAd",
+                    "取子树卡顿: 第 ${i + 1}/${n} 个孩子耗时 ${childMs}ms，放弃该层剩余节点",
+                )
+                return
+            }
+            if (child == null) continue
             scanNodes.add(child)
             collect(
                 child, out, geo, plan, depth + 1, screen, deadline, scanNodes.size - 1, depthLimit,
@@ -1963,6 +2213,16 @@ class SkipAdService : AccessibilityService() {
     )
 
     private fun click(ref: Ref, now: Long, reason: HitReason, round: Boolean = false): Boolean {
+        // 树还在长的时候先别点。
+        //
+        // 腾讯视频开屏的真机曲线：908ms 节点=3、1706ms 节点=6（「跳过」文字已经
+        // 能读到了）、2394ms 节点=23、3236ms 节点=71、3540ms 节点=86 才稳定。
+        // 在 1.7 秒那一下点下去必然无效 —— 可点容器还没 attach，白耗一次额度，
+        // 之前还会把自己拉黑。开屏窗里节点数还没到阈值就再等一轮，
+        // inFastWindow 只管前 3 秒，之后无论树多大都放行，小页面不会被饿死。
+        if (sessionClicks == 0 && inFastWindow(now) && scanNodes.size < MIN_CLICK_NODES) {
+            return false
+        }
         // 倒计时文本每秒都在变（"跳过 5s" -> "跳过 4s"），直接拿原文当 key
         // 等于没有判重。去掉数字和空白后才是同一个控件；再带上位置，
         // 让同文案但不同位置的控件彼此可区分（下面用 16px 容差认同一个按钮）。
@@ -2016,6 +2276,15 @@ class SkipAdService : AccessibilityService() {
             ref.text, ref.desc, ref.id, b,
             scanScreenW, scanScreenH, scanInSplash, reason, round,
         )
+        // 明确跳过文案：既是评分证据，也是「整屏可点祖先」判据的豁免条件。
+        // 腾讯视频开屏把「跳过」放在整屏广告容器里，几何上跟假按钮一模一样，
+        // 只能靠文案 + 点击后的效果复核来区分。
+        val explicit = (SkipEngine.builtin && SkipEngine.builtinHit(ref.text, ref.desc, "")) ||
+            SkipSources.explicitAdClose(ref.text, ref.desc, ref.id) ||
+            // 圆形倒计时本身就是明确的跳过按钮，按「明确文案」记分，
+            // 否则纯数字控件拿不到分数会被 DecisionCore 判成低置信度。
+            round
+
         val facts = NodeFacts(
             pkg = policyPkg,
             text = ref.text,
@@ -2035,12 +2304,7 @@ class SkipAdService : AccessibilityService() {
             safeTarget = SkipEngine.isSafeTarget(ref.text, ref.desc),
             sdkId = SkipEngine.builtin && SkipSources.sdkHit(ref.id),
             sdkClose = SkipSources.sdkCloseHit(ref.id),
-            explicitText =
-                (SkipEngine.builtin && SkipEngine.builtinHit(ref.text, ref.desc, "")) ||
-                    SkipSources.explicitAdClose(ref.text, ref.desc, ref.id) ||
-                    // 圆形倒计时本身就是明确的跳过按钮，按「明确文案」记分，
-                    // 否则纯数字控件拿不到分数会被 DecisionCore 判成低置信度。
-                    round,
+            explicitText = explicit,
             corner = SkipSources.closeCornerHit(
                 label, b.left, b.top, b.right, b.bottom, scanScreenW, scanScreenH,
             ),
@@ -2051,6 +2315,7 @@ class SkipAdService : AccessibilityService() {
             customRule = SkipEngine.customHit(ref.text, ref.desc, ref.id, ref.cls),
             trapAncestor = HitGeometry.isTrapAncestor(
                 probe.selfClickable, probe.w, probe.h, scanScreenW, scanScreenH,
+                explicitSkipText = explicit,
             ),
             ancestorAreaPct = probe.areaPct,
             siblingIcon = reason == HitReason.SIBLING_ICON,
@@ -2168,7 +2433,25 @@ class SkipAdService : AccessibilityService() {
         // 点 probe 在判定前就找好的那个节点（自己或 ≤3 层内的可点祖先），
         // 不再重新向上走一遍：同一棵树走两次，第二次还可能走到别的地方去。
         val target = probe.node
-        if (target != null && target.isClickable && target.isEnabled &&
+        // 祖先覆盖整屏时 performAction 等于白点：腾讯视频开屏的「跳过」是一行
+        // 纯文字（clickable=false），上面挂着两层 [0,0][1080,2306] 的 FrameLayout。
+        // 打在容器上 performAction 返回 true，广告却纹丝不动 —— 真机在树完整
+        // （85 节点）的两次点击都判「无效」，就是这条路。改走坐标点击，让应用
+        // 自己的触摸分发去判断落点；小控件仍然优先 performAction，最稳。
+        val ancestorCoversScreen = probe.areaPct >= 50
+        // 祖先覆盖整屏时，先在「跳过」节点自己身上试一次：有些广告把 click 监听
+        // 挂在文字节点上，clickable=false 只是没声明，performAction 会沿父链分发。
+        // 这条路比坐标点击更「正规」，不依赖触摸注入，MIUI 上也更稳。
+        if (ancestorCoversScreen && node != null &&
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        ) {
+            mark(
+                key, base, ref.bounds.left, ref.bounds.top, now, d,
+                verifyMs = verifyMs, viewId = deadKey,
+            )
+            return true
+        }
+        if (!ancestorCoversScreen && target != null && target.isClickable && target.isEnabled &&
             target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         ) {
             mark(
@@ -2180,20 +2463,35 @@ class SkipAdService : AccessibilityService() {
 
         // 控件本身与可点击祖先都点不动时，退化成按坐标点一下。
         // 坐标用二次验证时重新读到的位置，不用扫描时的旧值。
-        if (gestureFallback && now - lastGestureAt > 700 &&
-            fresh.width() > 20 && fresh.height() > 20
-        ) {
-            val path = Path().apply { moveTo(fresh.exactCenterX(), fresh.exactCenterY()) }
-            val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(path, 0, 40))
-                .build()
+        //
+        // 两条注入通道：无障碍的 dispatchGesture，和 Shizuku（shell uid 的
+        // InputManager）。腾讯视频这类开屏广告会拦前者 —— 真机对照实验里
+        // dispatchGesture 返回 true 页面却不动，同时 `adb shell input tap`
+        // 同一坐标能直接跳过。所以有 Shizuku 就先走它。
+        if (now - lastGestureAt > 700 && fresh.width() > 20 && fresh.height() > 20) {
+            val cx = fresh.exactCenterX()
+            val cy = fresh.exactCenterY()
             lastGestureAt = now
-            if (dispatchGesture(gesture, null, null)) {
+            if (ShizukuInput.tap(cx, cy)) {
+                android.util.Log.i("SkipAd", "坐标点击走 Shizuku 通道: $key ($cx,$cy)")
                 mark(
                     key, base, ref.bounds.left, ref.bounds.top, now, d,
                     verifyMs = verifyMs, viewId = deadKey,
                 )
                 return true
+            }
+            if (gestureFallback) {
+                val path = Path().apply { moveTo(cx, cy) }
+                val gesture = GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(path, 0, 40))
+                    .build()
+                if (dispatchGesture(gesture, null, null)) {
+                    mark(
+                        key, base, ref.bounds.left, ref.bounds.top, now, d,
+                        verifyMs = verifyMs, viewId = deadKey,
+                    )
+                    return true
+                }
             }
         }
         return false
@@ -2405,14 +2703,20 @@ class SkipAdService : AccessibilityService() {
         }
 
         // 两次复核都没变化：这次点击无效。
-        // 不弹提示、不记统计、不占「每次会话两次点击」的额度，并把控件拉黑。
+        // 不弹提示、不记统计、不占「每次会话两次点击」的额度。
+        //
+        // 这里曾经 DeadTargets.remember（TTL 六小时），真机上是个大坑：腾讯视频
+        // 开屏的「跳过」文字 1.7 秒就渲染出来了，可点容器要等到 3.5 秒才 attach，
+        // 树节点数从 6 一路涨到 86。在 1.7 秒那一下点下去必然无效，一拉黑，
+        // 等树长全了同一个按钮也不再被考虑 —— 用户看到的就是「明明有跳过点不动」。
+        // 真机曲线：1706ms 节点=6 点击 → 无效拉黑 → 3540ms 节点=86 再也不点。
+        // 重试次数由 MAX_SAME_CLICKS=2 兜底，不会无限点同一个死按钮。
         pendingDecision = null
         sessionClicks = (sessionClicks - 1).coerceAtLeast(0)
         cooldownUntil = 0L
-        DeadTargets.remember(pendingPkg, viewId, now)
         android.util.Log.i(
             "SkipAd",
-            "点击无效: $pendingKey 复核 ${EFFECT_CHECK_MS}+${EFFECT_GRACE_MS}ms 页面无变化，已拉黑该控件",
+            "点击无效: $pendingKey 复核 ${EFFECT_CHECK_MS}+${EFFECT_GRACE_MS}ms 页面无变化，不拉黑待树长全再试",
         )
         RejectLog.add(
             Reject(
@@ -2438,7 +2742,22 @@ class SkipAdService : AccessibilityService() {
     private fun confirmSkip(d: Decision, viewId: String, now: Long, verifyMs: Int) {
         prefs.bumpSkip()
         showSkipToast(now)
-        HitMemory.remember(pendingPkg ?: policyPkg, viewId)
+        val pkg = pendingPkg ?: policyPkg
+        HitMemory.remember(pkg, viewId)
+        // 腾讯视频这类广告的跳过按钮没有 resource-id，"跳过"三个字是唯一稳定的特征。
+        // 记下来，下次同包名直接按文字问系统要节点，省掉整棵树遍历。
+        // pendingKey 形如 geom|跳过||909,127：第 2 段是文字，第 4 段是左上角坐标。
+        run {
+            val parts = pendingKey.split("|")
+            if (parts.size >= 4) {
+                val xy = parts[3].split(",")
+                val x = xy.getOrNull(0)?.toIntOrNull()
+                val y = xy.getOrNull(1)?.toIntOrNull()
+                if (x != null && y != null) {
+                    HitMemory.rememberText(pkg, parts[1], x, y, scanScreenW, scanScreenH)
+                }
+            }
+        }
         android.util.Log.i(
             "SkipAd",
             "跳过生效: $pendingKey 分数=${d.score} 规则=${d.rule} " +
@@ -2570,6 +2889,10 @@ class SkipAdService : AccessibilityService() {
 
     override fun onDestroy() {
         destroyed = true
+        // 截屏线程池与重入位一起复位：rebind 复用实例时要能重新开工。
+        shotProbeBusy = false
+        shotExec?.shutdownNow()
+        shotExec = null
         stopPolling()
         ruleLoader.shutdownNow()
         // reconnectScan 也要撤：否则销毁后它还会触发一次 scan()，把线程池重新建起来，
@@ -2577,6 +2900,7 @@ class SkipAdService : AccessibilityService() {
         handler.removeCallbacks(reconnectScan)
         handler.removeCallbacks(pendingScan)
         handler.removeCallbacks(pollTask)
+        handler.removeCallbacks(beatTick)
         SkipAdState.onDisconnected(stateToken)
         // 授权还在、服务却断了 —— 多半是省电策略把服务冻住了。
         // 只提醒一次，不尝试后台重启（系统不允许），更不弹系统授权窗口。
@@ -2621,6 +2945,15 @@ class SkipAdService : AccessibilityService() {
          */
         const val FIRST_POLL_DELAY_MS = 160L
 
+        /**
+         * 强制扫描撞上「已有一轮在跑」时，排队补扫的延时。
+         *
+         * 上一轮卡在跨进程取树里时（真机见过 3084ms 的槽位超时），新窗口的
+         * force 扫描会被丢掉，只能等槽位自愈再被动扫到 —— 那时广告已经播了
+         * 3.4 秒，点下去页面早就变了。这里只等一点点，让当前这轮收尾后立刻补上。
+         */
+        const val PENDING_SCAN_DELAY_MS = 80L
+
         /** 同一个窗口内总点击上限：一次首点 + 一次失败重试。 */
         const val MAX_SESSION_CLICKS = 2
 
@@ -2654,6 +2987,25 @@ class SkipAdService : AccessibilityService() {
      * 两倍扫描预算还没回来就认为这一轮已经死了。
      */
     const val STALE_SCAN_MS = 800L
+
+    /**
+     * 单次 `getChild` 的容忍上限。
+     *
+     * 跨进程读节点没有超时参数，正常一次往返 1~3ms；真机见过整轮遍历 6611ms
+     * 的情况（某个孩子卡死在 binder 上）。超过这个数就认为这一支已经不可信，
+     * 放弃该层剩余兄弟，而不是把整轮拖到超时、再拿过期坐标去过期复核。
+     */
+    const val CHILD_READ_TIMEOUT_MS = 500L
+
+    /**
+     * 开屏窗内允许点击的最小节点数。
+     *
+     * 广告容器是渐进渲染的：文字节点先出、可点容器后 attach。真机（腾讯视频）
+     * 在节点数只有 3~6 时就匹配到了「跳过」，那时候点下去可点祖先还没挂上，
+     * performAction 返回 true 却什么也没发生。等到 40 以上，容器基本就绪。
+     * 只在前 3 秒（[inFastWindow]）生效，过了就放行，避免小页面永远点不到。
+     */
+    const val MIN_CLICK_NODES = 40
 
     /** 配置同步的节流间隔：列表滚动时每秒几十条事件，没必要每条都比对两个大字符串。 */
     const val SYNC_GAP_MS = 1000L
@@ -2692,8 +3044,13 @@ class SkipAdService : AccessibilityService() {
         const val LAUNCHER_RETRY_DELAY_MS = 180L
         /** 两次补扫的最小间隔，防止在桌面上刷屏。 */
         const val LAUNCHER_RETRY_GAP_MS = 120L
-        /** 一次过渡最多补几次。 */
-        const val LAUNCHER_RETRY_MAX = 3
+        /** 一次过渡最多补几次。
+         *
+         * 3 次 × 180ms 只覆盖半秒多。真机实测：小米上 rootInActiveWindow 从桌面
+         * 切到刚启动的应用要 9.5 秒才完成（`扫描 com.tencent.qqlive 开屏窗=9518ms`
+         * 是那轮的第一条主扫日志），补扫额度在半秒内就烧光了，剩下整段开屏没人扫。
+         * 60 次 × 180ms ≈ 10.8 秒，足够盖住一个完整开屏窗口。 */
+        const val LAUNCHER_RETRY_MAX = 60
 
         /** 非强制扫描的最小间隔：开屏初期 60ms，其余保持 200ms。 */
         const val SCAN_GAP_MS = 200L
@@ -2772,6 +3129,12 @@ class SkipAdService : AccessibilityService() {
         /** 附加动作提示（如「已查看原图」）的最小间隔，避免连点刷屏。 */
         const val EXTRA_TOAST_GAP_MS = 1500L
 
+        /**
+         * 截屏兜底的最小间隔。截一张 + 全屏扫描约几十毫秒，比读树贵得多，
+         * 所以只比「附加动作扫描间隔」略长一点，避免同一个发图页反复截。
+         */
+        const val SHOT_PROBE_GAP_MS = 1200L
+
         /** 每个窗口最多替用户点几次附加动作，防跑飞。 */
         const val EXTRA_MAX_PER_WINDOW = 3
 
@@ -2780,6 +3143,12 @@ class SkipAdService : AccessibilityService() {
 
         /** 服务重连后补扫的延迟：给安装器窗口渲染留时间。 */
         const val RECONNECT_SCAN_DELAY_MS = 400L
+
+        /** 存活探针间隔：只写一行日志，用来分辨「系统不派发事件」和「我们停摆」。 */
+        const val BEAT_TICK_MS = 60_000L
+
+        /** 超过这个时长没有任何无障碍事件，就认为事件链断了，探针开始告警。 */
+        const val BEAT_SILENT_MS = 120_000L
 
         /**
          * 安装拦截的点击冷却。刻意短于广告的 800ms：安装弹窗大多在点完广告

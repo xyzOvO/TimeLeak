@@ -2112,6 +2112,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
     var advancedNotice by remember { mutableStateOf(false) }
     var advancedExtra by remember { mutableStateOf(false) }
     var gestureFallback by remember { mutableStateOf(prefs.gestureFallback) }
+    var memoryAccel by remember { mutableStateOf(prefs.memoryAccel) }
     var fastPath by remember { mutableStateOf(prefs.skipFastPath) }
     var geoTap by remember { mutableStateOf(prefs.skipGeoTap) }
     var guessApps by remember { mutableStateOf(prefs.guessApps) }
@@ -3043,6 +3044,13 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
                 "取到的仍是真节点，判定与二次验证一步不少。异常时关掉即回到完整扫描",
             fastPath,
         ) { fastPath = it; prefs.skipFastPath = it }
+        ToggleLine(
+            "记忆加速",
+            "记住上次点中跳过按钮的位置，开屏窗口一到先按坐标点一次，" +
+                "省掉 220~260ms 的整树遍历。点空会被效果复核发现并退回完整扫描；" +
+                "广告换了模板、位置不稳时，关掉它更稳",
+            memoryAccel,
+        ) { memoryAccel = it; prefs.memoryAccel = it }
         ToggleLine(
             "识别圆形倒计时按钮",
             "开屏角落只有「3」「3s」的圆形跳过按钮，按内置强信号识别；不是自绘坐标点击",

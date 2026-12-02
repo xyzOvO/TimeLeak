@@ -43,6 +43,27 @@ class HitGeometryTest {
     }
 
     @Test
+    fun explicitSkipTextBeatsTrapEvenWithFullScreenAncestor() {
+        // 腾讯视频开屏：「跳过」是整屏广告容器里的 TextView，自己不可点。
+        // 几何上与假按钮完全一样，区别只在点击后有没有跳走 —— 交给效果复核兜底。
+        assertFalse(
+            HitGeometry.isTrapAncestor(
+                false, 1080, 2306, 1080, 2400, explicitSkipText = true,
+            ),
+        )
+    }
+
+    @Test
+    fun noExplicitTextStillTreatsFullScreenAncestorAsTrap() {
+        // 没有明确文案时，防护照旧：整屏可点祖先仍是陷阱。
+        assertTrue(
+            HitGeometry.isTrapAncestor(
+                false, 1080, 2306, 1080, 2400, explicitSkipText = false,
+            ),
+        )
+    }
+
+    @Test
     fun reanchorAcceptsSlightMove() {
         // 同一个按钮飘了 30px、尺寸没变：可以按新坐标点
         assertTrue(

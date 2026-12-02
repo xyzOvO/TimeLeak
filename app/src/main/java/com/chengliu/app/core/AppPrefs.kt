@@ -423,6 +423,18 @@ class AppPrefs(ctx: Context) {
         get() = sp.getBoolean(KEY_GESTURE_FALLBACK, true)
         set(v) = sp.edit().putBoolean(KEY_GESTURE_FALLBACK, v).apply()
 
+    /**
+     * 记忆直点：同一应用上次在这里点中过跳过，下一次窗口事件一到就直接按
+     * 记下的位置点，不等取树也不走识别。
+     *
+     * 省掉的是真机上 220~260ms 的整树遍历，代价是广告换模板时可能点空一次
+     * （点空会被 600/800ms 的效果复核发现，随后退回完整扫描）。默认开，
+     * 嫌它太激进可以在设置里单独关掉。
+     */
+    var memoryAccel: Boolean
+        get() = sp.getBoolean(KEY_MEMORY_ACCEL, true)
+        set(v) = sp.edit().putBoolean(KEY_MEMORY_ACCEL, v).apply()
+
     /** 识别开屏角落的圆形倒计时跳过按钮（只有数字、没有「跳过」二字的那种）。 */
     var roundCountdown: Boolean
         get() = sp.getBoolean(KEY_ROUND_COUNTDOWN, true)
@@ -578,6 +590,7 @@ class AppPrefs(ctx: Context) {
         private const val KEY_GUARD_TITLE = "guard_title"
         private const val KEY_GUARD_TEXT = "guard_text"
         private const val KEY_GESTURE_FALLBACK = "gesture_fallback"
+        private const val KEY_MEMORY_ACCEL = "memory_accel"
         private const val KEY_ROUND_COUNTDOWN = "round_countdown"
         private const val KEY_TEEN_POPUP = "teen_popup"
         private const val KEY_WECHAT_ORIGINAL = "wechat_original"

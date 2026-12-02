@@ -17,6 +17,29 @@ object HitMemory {
             size > MAX
     }
 
+    /**
+     * 「上次点是哪一串字、在屏幕哪个位置」。
+     *
+     * viewId 记忆对某视频应用这类广告完全失效：它的跳过按钮是
+     * `TextView text="跳过" clickable="false" resource-id=""` —— 没有 id 可记。
+     * 于是每次都只能老老实实遍历整棵树（真机 ~260ms）再走一遍识别。
+     *
+     * 文字 + 归一化中心点这套只当**提示**：命中后同样要过 click() 的全部闸门和
+     * 点击前二次验证，位置偏了就按失败处理退回完整扫描 —— 记错了最坏是多花一次查询。
+     */
+    private val textMap = object : LinkedHashMap<String, TextHint>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TextHint>?): Boolean =
+            size > MAX
+    }
+
+    /** 文字固定的跳过按钮（「跳过」「关闭」「跳过广告」）。 */
+    data class TextHint(
+        val text: String,
+        /** 归一化中心点，0~1，免得换分辨率就失效。 */
+        val cxPct: Float,
+        val cyPct: Float,
+    )
+
     /** 记下一次成功点击的控件 id；不像 viewId 的串直接忽略。 */
     @Synchronized
     fun remember(pkg: String?, viewId: String?) {
@@ -28,6 +51,30 @@ object HitMemory {
     @Synchronized
     fun viewIdFor(pkg: String?): String? = if (pkg.isNullOrEmpty()) null else map[pkg]
 
+    /**
+     * 记下一次成功点击的控件文字与位置。
+     *
+     * 只记 1~6 个字的纯文字（跳过 / 关闭 / 跳过广告这类固定文案）：
+     * 长文案多半是广告主自己的标题，换一条素材就对不上了。
+     */
+    @Synchronized
+    fun rememberText(pkg: String?, text: String?, cx: Int, cy: Int, screenW: Int, screenH: Int) {
+        if (pkg.isNullOrEmpty() || text.isNullOrEmpty()) return
+        val t = text.trim()
+        if (t.length !in 1..6) return
+        if (screenW <= 0 || screenH <= 0) return
+        textMap[pkg] = TextHint(t, cx.toFloat() / screenW, cy.toFloat() / screenH)
+    }
+
+    @Synchronized
+    fun textHintFor(pkg: String?): TextHint? = if (pkg.isNullOrEmpty()) null else textMap[pkg]
+
+    @Synchronized
+    fun forgetText(pkg: String?) {
+        if (pkg.isNullOrEmpty()) return
+        textMap.remove(pkg)
+    }
+
     /** 这一版页面里没有那个控件（或查得太慢）时忘掉它，下一轮回到完整扫描。 */
     @Synchronized
     fun forget(pkg: String?) {
@@ -38,6 +85,7 @@ object HitMemory {
     @Synchronized
     fun clear() {
         map.clear()
+        textMap.clear()
     }
 
     @Synchronized

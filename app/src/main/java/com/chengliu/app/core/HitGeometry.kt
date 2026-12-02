@@ -43,8 +43,19 @@ object HitGeometry {
         ancestorH: Int,
         screenW: Int,
         screenH: Int,
+        /**
+         * 文案本身就是明确的「跳过 / 关闭」时放行。
+         *
+         * 有些开屏（腾讯视频 8.0.80）把「跳过」做成整屏广告容器里的 TextView：
+         * 容器自己 clickable=true（点任意处跳落地页），孩子只负责显示文字。
+         * 这种布局和「文案写跳过、实际只能点广告图」的假按钮在几何上完全同形，
+         * 面积比分不开。真正的区别只在点击后页面有没有变化 —— 那是效果复核的活，
+         * 误判一次就进 DeadTargets 拉黑，代价可控。
+         */
+        explicitSkipText: Boolean = false,
     ): Boolean {
         if (selfClickable) return false
+        if (explicitSkipText) return false
         return areaRatio(ancestorW, ancestorH, screenW, screenH) > TRAP_AREA_RATIO
     }
 
