@@ -76,6 +76,24 @@ class UpdateModelsTest {
         val restored = UpdateInfoParser.parse(info.toJson())
         assertEquals(info, restored)
     }
+
+    @Test
+    fun parsesRealRepoUpdateJson() {
+        // 钉死 v1.8.4/v1.8.5 回归：仓库根 update.json 必须带 sha256，否则应用内更新「格式不对」
+        val real = """{"version":"1.8.5","versionCode":43,"changelog":["修复"],"downloadUrl":"https://cdn.jsdelivr.net/gh/xyzOvO/TimeLeak@main/app-release.apk","sha256":"9f43aa815843e73e2e4bb75c5a1c114eceb7c09f4732f79131549f24fa87fb4b","fileSize":8165962,"publishedAt":"2026-12-12","notes":"说明","apk":"https://cdn.jsdelivr.net/gh/xyzOvO/TimeLeak@main/app-release.apk"}"""
+        val info = UpdateInfoParser.parse(real)
+        assertNotNull(info)
+        assertEquals("1.8.5", info!!.version)
+        assertEquals(43L, info.versionCode)
+        assertEquals(8165962L, info.fileSize)
+    }
+
+    @Test
+    fun realRepoJsonWithoutShaIsRejected() {
+        // 回归根因：v1.8.4 的 update.json 删掉 sha256 后解析为 null
+        val noSha = """{"version":"1.8.5","versionCode":43,"changelog":["修复"],"downloadUrl":"https://cdn.jsdelivr.net/gh/xyzOvO/TimeLeak@main/app-release.apk"}"""
+        assertNull(UpdateInfoParser.parse(noSha))
+    }
 }
 
 class VersionCompareTest {

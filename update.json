@@ -6,7 +6,13 @@
     "修复记忆加速误命中：跳过记忆从不重新开始，现在只有文字完全一致才按坐标直点，进视频页不会再被上次开屏的位置带偏。",
     "新增业务操作栏硬否决：点赞/收藏/评论等业务控件即使拿到高分也不会被点击。",
     "修复订阅安全更新失败：GKD 官方订阅是压缩成单行的 JSON，旧的长行拦截把它误判为异常导致永远无法应用；现在按体积判定，压缩订阅可正常解析更新。",
-    "修正订阅安全说明文案：阻断条件改为「订阅体积超 8MB / 域名名单超长行」。"
+    "修正订阅安全说明文案：阻断条件改为「订阅体积超 8MB / 域名名单超长行」。",
+    "修复应用内更新：仓库根 update.json 补回 sha256/fileSize 等校验字段，应用内「检查更新」恢复正常。"
   ],
-  "downloadUrl": "https://github.com/xyzOvO/TimeLeak/releases/latest"
+  "downloadUrl": "https://cdn.jsdelivr.net/gh/xyzOvO/TimeLeak@main/app-release.apk",
+  "sha256": "9f43aa815843e73e2e4bb75c5a1c114eceb7c09f4732f79131549f24fa87fb4b",
+  "fileSize": 8165962,
+  "publishedAt": "2026-12-12",
+  "notes": "修复 B 站详情页误点赞、记忆加速误命中、订阅更新失败；补回应用内更新所需的 sha256 等校验字段。",
+  "apk": "https://cdn.jsdelivr.net/gh/xyzOvO/TimeLeak@main/app-release.apk"
 }
