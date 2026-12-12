@@ -77,6 +77,12 @@ object ExtraRules {
     /** 纯数字倒计时文本：`3` / `3s` / `3 秒` / `5"`，不含「跳过」二字。 */
     private val PURE_COUNT = Regex("""^\d{1,2}\s*[sS秒"']?$""")
 
+    /**
+     * 倒计时的文字语义。纯数字必须沾上其中之一才算跳过按钮：
+     * 「2」可以是点赞数、未读数、集数，只有旁边写着跳过才说明它是个跳过键。
+     */
+    private val COUNTDOWN_WORDS = listOf("跳过", "skip", "关闭")
+
     /** 微信「查看原图」按钮，允许后面跟 `（2.3MB）` 这类体积说明。 */
     private val ORIGINAL_BTN = Regex("""^查看原图[\s（(]*[\d.]*\s*[KMGT]?B?[）)]?$""")
 
@@ -315,6 +321,13 @@ object ExtraRules {
      * 纯数字的圆环认不出来 —— 这里补的是那一类，不是自绘坐标点击。
      *
      * 四个条件同时成立才算：开屏角落、够小、近正方形、有倒计时语义且可点。
+     *
+     * 「倒计时语义」必须来自文字/描述本身，不能只靠「这里有个能点的数字」。
+     * 2026-12-12 B 站实测：视频页的 `tv.danmaku.bili:id/action1` 是**点赞**按钮，
+     * 文字就是点赞数 `2`，几何形态和开屏角落的小圆倒计时一模一样 ——
+     * 45 分「明确文案」+ 12 分开屏窗 + 8 分窄控件 + 5 分短文案 + 6 分可点 +
+     * 3 分数字 = 79 分，直接过 70 分线，进一次视频页点一次赞。
+     * B 站真正的开屏跳过是 `:id/count_down` + 文字「跳过 N」，走资源名那一支。
      */
     fun isRoundCountdown(n: Node, screenW: Int, screenH: Int): Boolean {
         if (!roundEnabled) return false
@@ -333,10 +346,15 @@ object ExtraRules {
 
         val seg = n.id.substringAfterLast('/').lowercase()
         val idHint = COUNTDOWN_ID.any { seg.contains(it) }
-        val s = n.text.ifEmpty { n.desc }.trim()
-        val textHint = PURE_COUNT.matches(s) || s == "跳过" || s == "skip"
-        // 纯数字太容易是正文里的序号，必须同时有可点击性或倒计时资源名兜底。
-        if (!idHint && !(textHint && n.clickable)) return false
-        return idHint || textHint
+        val text = n.text.trim()
+        val desc = n.desc.trim()
+        // 文字或描述里得明写「跳过 / skip / 关闭」。只有数字时，它和点赞数、
+        // 未读红点、消息角标没有任何区别 —— 宁可漏点一个没有资源名的自绘倒计时，
+        // 也不拿用户的一个赞去换。
+        val skipHint = COUNTDOWN_WORDS.any {
+            text.contains(it, ignoreCase = true) || desc.contains(it, ignoreCase = true)
+        }
+        if (!idHint && !(skipHint && n.clickable)) return false
+        return idHint || PURE_COUNT.matches(text) || skipHint
     }
 }

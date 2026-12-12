@@ -110,6 +110,28 @@ object SubGuard {
     }
 
     /**
+     * 内容形状检查：只回答「这份内容本身有没有可疑形态」，不碰任何偏好设置，
+     * 所以能脱离 [AppPrefs] 单测。
+     *
+     * 两种订阅的形态不同，判据也必须分开：
+     * - 域名名单一行一条，正常一行一百来字符，超过 2000 说明有人往里塞东西；
+     * - JSON5 订阅（GKD 那类）发布时是 minify 的单行文件，行长度没有意义，
+     *   该管的是整体体积。
+     *
+     * @return 阻断理由；没有问题时返回 null。
+     */
+    internal fun shapeBlock(content: String): String? {
+        if (content.trimStart().startsWith("{")) {
+            return if (content.length > 8 * 1024 * 1024) "订阅体积超过 8MB" else null
+        }
+        return if (content.lineSequence().any { it.length > 2000 }) {
+            "存在超过 2000 字符的超长行"
+        } else {
+            null
+        }
+    }
+
+    /**
      * 检查一次下载结果。只是「看」，不写入任何缓存，也不改变正在生效的规则。
      */
     fun inspect(prefs: AppPrefs, url: String, content: String, previous: String): SubCheck {
@@ -127,7 +149,11 @@ object SubGuard {
         if (low.contains("<script")) block("含 <script> 标签")
         if (Regex("""\beval\s*\(""").containsMatchIn(low)) block("含 eval( 调用")
         if (low.contains("file://")) block("含 file:// 本地文件引用")
-        if (content.lineSequence().any { it.length > 2000 }) block("存在超过 2000 字符的超长行")
+        // 超长行只对「一行一条」的域名名单有意义。GKD 那类 JSON5 订阅发布时是
+        // minify 过的单行文件（现网 548K，最长行 514127 字符），按行长度判断必然
+        // 误杀 —— 会出现在「1294 条 vs 1294 条、新增 0 移除 0」之后仍不许应用
+        // 的自相矛盾。这类文件该管的是整体体积，脚本片段上面几条已经管了。
+        shapeBlock(content)?.let { block(it) }
         if (after == 0) block("没有解析出任何规则，可能是错误页或空响应")
 
         // 放行规则暴增：等于把整份拦截名单悄悄放开，是典型的恶意/误配置更新。

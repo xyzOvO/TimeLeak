@@ -198,10 +198,28 @@ class ExtraRulesTest {
     }
 
     @Test
-    fun roundCountdownPureNumberRequiresClickableOrId() {
-        // 正文里的序号不能被当成跳过按钮。
+    fun roundCountdownPureNumberRequiresSemantics() {
+        // 角落里一个能点的数字，不构成跳过按钮的证据。
         assertFalse(ExtraRules.isRoundCountdown(corner(id = "", clickable = false), screenW, screenH))
-        assertTrue(ExtraRules.isRoundCountdown(corner(id = "", clickable = true), screenW, screenH))
+        assertFalse(ExtraRules.isRoundCountdown(corner(id = "", clickable = true), screenW, screenH))
+        // 旁边明写「跳过」才回到正题。
+        assertTrue(ExtraRules.isRoundCountdown(
+            ExtraRules.Node("3", "跳过广告", "", 880, 100, 960, 180, true), screenW, screenH))
+    }
+
+    @Test
+    fun roundCountdownRejectsBiliLikeCounter() {
+        // 2026-12-12 真机：tv.danmaku.bili:id/action1 文字「2」被判成开屏倒计时，
+        // 79 分连点两下把赞改了。它没有任何倒计时语义，必须挡住。
+        assertFalse(ExtraRules.isRoundCountdown(
+            ExtraRules.Node("2", "", "tv.danmaku.bili:id/action1", 880, 100, 960, 180, true),
+            screenW, screenH,
+        ))
+        // 同一个 App 真正的开屏跳过（:id/count_down + 「跳过 N」）仍然认。
+        assertTrue(ExtraRules.isRoundCountdown(
+            ExtraRules.Node("跳过 3", "", "tv.danmaku.bili:id/count_down", 880, 100, 960, 180, true),
+            screenW, screenH,
+        ))
     }
 
     @Test

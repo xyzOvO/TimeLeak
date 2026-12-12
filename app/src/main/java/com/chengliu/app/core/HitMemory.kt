@@ -12,8 +12,31 @@ object HitMemory {
     /** 最多记多少个包名；超出按最近最少使用淘汰。 */
     private const val MAX = 64
 
-    private val map = object : LinkedHashMap<String, String>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+    /**
+     * 一个包名记住的控件：viewId **加上**当时命中的文字。
+     *
+     * 只记 viewId 不够。同一个 id 在不同页面是不同的控件 —— 这一版踩的就是
+     * 「开屏跳过」和「视频页点赞」共用 `:id/action1`：跳过一次广告之后，
+     * 记忆拿 action1 去视频页问节点，问回来的是点赞按钮，文字是「74」，
+     * 结果 62 分记忆证据 + 12 分开屏窗 + 3 分「带倒计时数字」直接过线，
+     * 每进一次首页点一次赞。文字是唯一能把同一个 id 的两个控件分开的锚点。
+     */
+    data class Entry(
+        val viewId: String,
+        /** 记住时的控件文字；命中后必须一字不差才算同一个控件。 */
+        val text: String,
+    )
+
+    /**
+     * 只有带这些字样的控件才值得记。
+     *
+     * 倒计时数字（「5」「跳过 5」里的 5）、点赞数（「74」）、广告主标题都会变；
+     * 拿这类文字当锚点，等于给同 id 的别的控件发通行证。
+     */
+    private val SKIP_WORDS = listOf("跳过", "关闭", "稍后", "skip", "close")
+
+    private val map = object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
             size > MAX
     }
 
@@ -40,16 +63,28 @@ object HitMemory {
         val cyPct: Float,
     )
 
-    /** 记下一次成功点击的控件 id；不像 viewId 的串直接忽略。 */
+    /**
+     * 记下一次成功点击的控件 id 与文字；不像 viewId 的串、或文字里没有跳过类字样，
+     * 一律不记（宁可下一轮慢 110ms，也不能让记忆点到同 id 的别的控件）。
+     */
     @Synchronized
-    fun remember(pkg: String?, viewId: String?) {
+    fun remember(pkg: String?, viewId: String?, text: String?) {
         if (pkg.isNullOrEmpty() || viewId.isNullOrEmpty()) return
         if (!viewId.contains(":id/")) return
-        map[pkg] = viewId
+        val t = text?.trim().orEmpty()
+        if (SKIP_WORDS.none { t.contains(it, ignoreCase = true) }) {
+            // 上一次记的条目留着没用还可能有害，顺手清掉。
+            map.remove(pkg)
+            return
+        }
+        map[pkg] = Entry(viewId, t)
     }
 
     @Synchronized
-    fun viewIdFor(pkg: String?): String? = if (pkg.isNullOrEmpty()) null else map[pkg]
+    fun entryFor(pkg: String?): Entry? = if (pkg.isNullOrEmpty()) null else map[pkg]
+
+    @Synchronized
+    fun viewIdFor(pkg: String?): String? = entryFor(pkg)?.viewId
 
     /**
      * 记下一次成功点击的控件文字与位置。

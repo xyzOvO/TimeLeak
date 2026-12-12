@@ -51,6 +51,10 @@ object DecisionCore {
 
         if (!f.visible) return reject("节点不可见")
         if (!f.safeTarget) return reject("业务按钮 / 否定词，禁止点击")
+        // 业务操作栏（action1 / like / coin / fav…）：同一个 id 在不同页面可以是
+        // 完全不同的控件，点错的代价是改用户数据（B 站实测：开屏跳过与视频页点赞
+        // 共用 `:id/action1`）。任何证据都不足以让它变成广告控件。
+        if (f.businessId) return reject("业务操作栏控件（action* / 点赞 / 收藏），不是广告控件")
         // 假按钮：文案写着「跳过」，自己却不可点，唯一能点的祖先是整屏广告图。
         // 这种情况文案、位置、字号全和真按钮一样，只有面积比能分出来。
         // 硬否决放在评分之前，因为它的分数会很高，靠减分压不住。

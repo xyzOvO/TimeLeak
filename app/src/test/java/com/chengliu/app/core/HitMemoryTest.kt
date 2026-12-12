@@ -50,12 +50,44 @@ class HitMemoryTest {
     @Test
     fun clearWipesBothMemoryKinds() {
         HitMemory.clear()
-        HitMemory.remember("com.example.app", "com.example.app:id/skip")
+        HitMemory.remember("com.example.app", "com.example.app:id/skip", "跳过")
         HitMemory.rememberText("com.example.app", "关闭", 100, 200, 1080, 2400)
 
         HitMemory.clear()
 
         assertNull(HitMemory.viewIdFor("com.example.app"))
         assertNull(HitMemory.textHintFor("com.example.app"))
+    }
+
+    @Test
+    fun viewIdIsRememberedTogetherWithItsText() {
+        HitMemory.clear()
+        HitMemory.remember("com.example.app", "com.example.app:id/skip", "跳过")
+
+        val entry = HitMemory.entryFor("com.example.app")
+        assertNotNull(entry)
+        assertEquals("com.example.app:id/skip", entry!!.viewId)
+        assertEquals("跳过", entry.text)
+        HitMemory.clear()
+    }
+
+    @Test
+    fun nonSkipTextIsNotRemembered() {
+        HitMemory.clear()
+        // B 站视频页的 :id/action1 文字是点赞数「74」。拿它当锚点，
+        // 下次同 id 的控件会被判成「上次点过的那个」，62 分直接过线。
+        HitMemory.remember("com.example.app", "tv.danmaku.bili:id/action1", "74")
+        assertNull(HitMemory.entryFor("com.example.app"))
+        HitMemory.clear()
+    }
+
+    @Test
+    fun nonSkipTextAlsoClearsStaleEntry() {
+        HitMemory.clear()
+        HitMemory.remember("com.example.app", "com.example.app:id/skip", "跳过")
+        HitMemory.remember("com.example.app", "tv.danmaku.bili:id/action1", "74")
+        // 后一条不记，前一条也不能留：这一页已经证明同 id 会串到别的控件上。
+        assertNull(HitMemory.entryFor("com.example.app"))
+        HitMemory.clear()
     }
 }

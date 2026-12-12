@@ -71,8 +71,40 @@ object SkipSources {
         val seg = viewId.substringAfterLast('/').lowercase()
         if (seg.length < 4 || seg.length > 64) return false
         for (d in SDK_ID_DENY) if (seg.contains(d)) return false
+        if (businessActionId(viewId)) return false
         for (t in SDK_ID_TOKENS) if (seg.contains(t)) return true
         return false
+    }
+
+    /**
+     * 业务操作栏的 id 命名：`action1`…`action9`、点赞 / 投币 / 收藏 / 分享 / 评论。
+     *
+     * 国产 App 的底部操作栏几乎是同一套命名，而这些 id 和广告控件长得完全不像；
+     * 问题在**同一个 id 在别的页面可以是别的东西**：B 站的
+     * `tv.danmaku.bili:id/action1` 在开屏页当跳过、在视频页就是点赞，
+     * 2026-12-12 实测被判成 79 分开屏广告、连点两下把赞改了。
+     *
+     * 所以这一类 id 一律不进广告判定，不管证据来自规则、记忆还是几何。
+     */
+    private val BUSINESS_ID = Regex(
+        "(^|[_.-])(action[1-9]|like|liked|digg|thumbup|thumb_up|coin|fav|favorite|" +
+            "collect|share|comment|danmaku|follow|subscribe)($|[_.-])",
+    )
+
+    /**
+     * 反例：id 里自己写着「跳过 / 关闭」的，名字再像操作栏也不是操作栏。
+     * `skip_action1`、`action2_close` 这类命名在国产 App 里确实存在，
+     * 一票否决会把真跳过按钮也挡掉。
+     */
+    private val BUSINESS_EXEMPT = Regex("skip|close|dismiss|cancel")
+
+    /** 该控件 id 是否属于业务操作栏（点了就是改用户数据，不是跳过广告）。 */
+    fun businessActionId(viewId: String): Boolean {
+        if (viewId.isEmpty()) return false
+        val seg = viewId.substringAfterLast('/').substringAfterLast(':').lowercase()
+        if (seg.isEmpty() || seg.length > 32) return false
+        if (BUSINESS_EXEMPT.containsMatchIn(seg)) return false
+        return BUSINESS_ID.containsMatchIn(seg)
     }
 
     /**
@@ -93,6 +125,7 @@ object SkipSources {
         val seg = viewId.substringAfterLast('/').lowercase()
         if (seg.length < 4 || seg.length > 64) return false
         for (d in SDK_ID_DENY) if (seg.contains(d)) return false
+        if (businessActionId(viewId)) return false
         for (t in SDK_CLOSE_TOKENS) if (seg.contains(t)) return true
         return false
     }

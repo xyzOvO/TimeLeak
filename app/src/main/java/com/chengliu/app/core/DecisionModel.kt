@@ -217,6 +217,13 @@ data class NodeFacts(
     val remembered: Boolean = false,
     /** 无文字可点的小控件，靠位置与个头猜它是跳过按钮。 */
     val geometry: Boolean = false,
+
+    /**
+     * 业务操作栏控件（`action1`…`action9` / 点赞 / 投币 / 收藏 / 分享）。
+     * 这类 id 在别的页面可能恰好是跳过按钮，但点错的代价是改用户数据
+     * （B 站实测：`tv.danmaku.bili:id/action1` 在视频页是点赞），所以硬否决。
+     */
+    val businessId: Boolean = false,
     val scopedRule: Boolean = false,
     val globalRule: Boolean = false,
     val customRule: Boolean = false,

@@ -970,19 +970,25 @@ class SkipAdService : AccessibilityService() {
                         // 省掉「把整棵树每个节点的属性都读一遍」那一段（真机实测 ~110ms）。
                         // 拿到的仍是真节点，照样要过 click() 里的全部闸门与二次验证——
                         // 这条路径省的是「找」，不是「验」。
-                        val hinted = if (fastPath) HitMemory.viewIdFor(realPkg) else null
+                        val hinted = if (fastPath) HitMemory.entryFor(realPkg) else null
                         // 记住的控件如果刚被判定过「点了没反应」，这一轮别再用它：
                         // 老实扫全树，让补位逻辑去同容器里找那个真能用的。
                         val remembered = hinted?.takeUnless {
-                            DeadTargets.isDead(realPkg, it, System.currentTimeMillis())
+                            DeadTargets.isDead(realPkg, it.viewId, System.currentTimeMillis())
                         }
                         if (remembered != null) {
                             val idStart = android.os.SystemClock.elapsedRealtime()
                             val found = runCatching {
-                                root.findAccessibilityNodeInfosByViewId(remembered)
+                                root.findAccessibilityNodeInfosByViewId(remembered.viewId)
                             }.getOrNull()
                             idMs = (android.os.SystemClock.elapsedRealtime() - idStart).toInt()
-                            val hit = found?.firstOrNull { it.isVisibleToUser }
+                            // 同一个 viewId 在不同页面可能是完全不同的控件（B站的
+                            // :id/action1 既是开屏跳过、又是视频页点赞）。文字对不上
+                            // 就不是同一个控件，宁可当没命中，也不把 62 分记忆证据
+                            // 发给一个点赞按钮。
+                            val hit = found?.firstOrNull {
+                                it.isVisibleToUser && it.text?.toString()?.trim() == remembered.text
+                            }
                             // 同一个 id 可能命中多个节点（隐藏的兄弟控件）。
                             // 除了要给 click() 用的那一个，其余立刻还回去，否则句柄会攒着。
                             found?.forEach { if (it !== hit) recycleNode(it) }
@@ -995,7 +1001,7 @@ class SkipAdService : AccessibilityService() {
                             if (ref != null) {
                                 refs.add(ref)
                                 fast = true
-                                fastId = remembered
+                                fastId = remembered.viewId
                             } else {
                                 // 这一轮没拿到，不等于 id 失效：开屏按钮常常是「还没渲染出来」
                                 // 或者「刚被我们点掉」。真机实测：点中之后再查这个 id
@@ -2305,6 +2311,10 @@ class SkipAdService : AccessibilityService() {
             sdkId = SkipEngine.builtin && SkipSources.sdkHit(ref.id),
             sdkClose = SkipSources.sdkCloseHit(ref.id),
             explicitText = explicit,
+            // 业务操作栏 id（action1… / like / coin / fav）一律不进广告判定：
+            // B 站的 `:id/action1` 在开屏页当跳过、在视频页是点赞，同一个 id
+            // 两个身份，只按 id 认它必然点错。
+            businessId = SkipSources.businessActionId(ref.id),
             corner = SkipSources.closeCornerHit(
                 label, b.left, b.top, b.right, b.bottom, scanScreenW, scanScreenH,
             ),
@@ -2743,12 +2753,14 @@ class SkipAdService : AccessibilityService() {
         prefs.bumpSkip()
         showSkipToast(now)
         val pkg = pendingPkg ?: policyPkg
-        HitMemory.remember(pkg, viewId)
+        // pendingKey 形如 geom|跳过||909,127：第 2 段是文字，第 4 段是左上角坐标。
+        // 文字必须一起记：同一个 viewId 在别的页面可能是完全不同的控件（B 站的
+        // :id/action1 既是开屏跳过、又是视频页点赞按钮），只记 id 等于给点赞发通行证。
+        val parts = pendingKey.split("|")
+        HitMemory.remember(pkg, viewId, parts.getOrNull(1))
         // 腾讯视频这类广告的跳过按钮没有 resource-id，"跳过"三个字是唯一稳定的特征。
         // 记下来，下次同包名直接按文字问系统要节点，省掉整棵树遍历。
-        // pendingKey 形如 geom|跳过||909,127：第 2 段是文字，第 4 段是左上角坐标。
         run {
-            val parts = pendingKey.split("|")
             if (parts.size >= 4) {
                 val xy = parts[3].split(",")
                 val x = xy.getOrNull(0)?.toIntOrNull()

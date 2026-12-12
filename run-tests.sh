@@ -53,9 +53,10 @@ TEST_CLASSES=(
   com.chengliu.app.core.SkipEngineLoadTest
   com.chengliu.app.core.SystemPkgsTest
   com.chengliu.app.data.RuleTierTest
-  com.chengliu.app.core.HitMemoryTest
   com.chengliu.app.core.HitGeometryTest
   com.chengliu.app.core.HitMemoryTest
+  com.chengliu.app.core.SubGuardShapeTest
+  com.chengliu.app.core.BusinessActionIdTest
   com.chengliu.app.core.HitRankerTest
   com.chengliu.app.core.EffectVerdictTest
   com.chengliu.app.core.InstallerPassthroughTest
