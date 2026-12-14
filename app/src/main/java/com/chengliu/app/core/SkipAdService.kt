@@ -1482,6 +1482,12 @@ class SkipAdService : AccessibilityService() {
         val ordered = HitRanker.order(refs, ::rankKey)
         for (r in ordered) {
             if (r.bounds.width() >= screen.width() * NARROW_RATIO) continue
+            // 系统 / 浏览器自带 UI 的关闭按钮（Edge 翻译气泡等）不是广告：
+            // 哪怕它落在开屏时间窗、几何像角落关闭键、desc 写着「关闭按钮」，
+            // 也直接跳过，不给它算 roundHit / explicit（2026-12-14 误触根因）。
+            if (SkipSources.isSystemUiClose(r.id)) continue
+            // 裸「关闭 / 关闭按钮」措辞：普通关闭键，不是跳过广告（真机记录 2）。
+            if (SkipSources.isBareCloseLabel(r.text, r.desc, r.id)) continue
             if (!SkipEngine.isSafeTarget(r.text, r.desc)) continue
             val s = r.text.ifEmpty { r.desc }
             val corner = SkipSources.closeCornerHit(
@@ -2282,9 +2288,10 @@ class SkipAdService : AccessibilityService() {
             ref.text, ref.desc, ref.id, b,
             scanScreenW, scanScreenH, scanInSplash, reason, round,
         )
-        // 明确跳过文案：既是评分证据，也是「整屏可点祖先」判据的豁免条件。
-        // 腾讯视频开屏把「跳过」放在整屏广告容器里，几何上跟假按钮一模一样，
-        // 只能靠文案 + 点击后的效果复核来区分。
+        // 明确跳过文案：只作评分证据，不再直接豁免「整屏可点祖先」。
+        // 腾讯视频开屏把「跳过」放在整屏广告容器里，几何上跟假按钮一模一样；
+        // 裸「跳过 / 关闭」在普通 UI 里也遍地都是，豁免只给强广告证据
+        // （SDK 关闭控件 id 或「跳过广告」这类明确文案），见下方 trapExemption。
         val explicit = (SkipEngine.builtin && SkipEngine.builtinHit(ref.text, ref.desc, "")) ||
             SkipSources.explicitAdClose(ref.text, ref.desc, ref.id) ||
             // 圆形倒计时本身就是明确的跳过按钮，按「明确文案」记分，
@@ -2311,6 +2318,8 @@ class SkipAdService : AccessibilityService() {
             sdkId = SkipEngine.builtin && SkipSources.sdkHit(ref.id),
             sdkClose = SkipSources.sdkCloseHit(ref.id),
             explicitText = explicit,
+            systemUiClose = SkipSources.isSystemUiClose(ref.id),
+            bareCloseLabel = SkipSources.isBareCloseLabel(ref.text, ref.desc, ref.id),
             // 业务操作栏 id（action1… / like / coin / fav）一律不进广告判定：
             // B 站的 `:id/action1` 在开屏页当跳过、在视频页是点赞，同一个 id
             // 两个身份，只按 id 认它必然点错。
@@ -2325,7 +2334,9 @@ class SkipAdService : AccessibilityService() {
             customRule = SkipEngine.customHit(ref.text, ref.desc, ref.id, ref.cls),
             trapAncestor = HitGeometry.isTrapAncestor(
                 probe.selfClickable, probe.w, probe.h, scanScreenW, scanScreenH,
-                explicitSkipText = explicit,
+                // 豁免只给强广告证据；裸「跳过 / 关闭」不再豁免整屏热区，
+                // 否则点下去就是整屏广告落地页（2026-12-14 记录 3 误触）。
+                explicitSkipText = SkipSources.trapExemption(ref.text, ref.desc, ref.id),
             ),
             ancestorAreaPct = probe.areaPct,
             siblingIcon = reason == HitReason.SIBLING_ICON,

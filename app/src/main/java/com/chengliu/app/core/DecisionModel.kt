@@ -204,6 +204,19 @@ data class NodeFacts(
     val explicitText: Boolean = false,
     val corner: Boolean = false,
 
+    /**
+     * 系统 / 浏览器自带 UI 的关闭按钮（Edge 翻译气泡、android:id/closeButton…）。
+     * 这类控件不是广告，哪怕在开屏窗内、几何像角落关闭键、desc 写着「关闭按钮」，
+     * 也一律硬否决（2026-12-14 误触根因之一）。
+     */
+    val systemUiClose: Boolean = false,
+
+    /**
+     * 裸「关闭 / 关闭按钮」措辞、没有明确广告信号的控件。
+     * 通用关闭键在普通 UI 里遍地都是，不该拿 +45 被判成开屏跳过（真机误触）。
+     */
+    val bareCloseLabel: Boolean = false,
+
     /** 控件自己不可点、且唯一的可点祖先是整屏广告热区（疑似假按钮）。 */
     val trapAncestor: Boolean = false,
 

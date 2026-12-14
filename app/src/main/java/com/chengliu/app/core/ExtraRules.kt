@@ -81,7 +81,10 @@ object ExtraRules {
      * 倒计时的文字语义。纯数字必须沾上其中之一才算跳过按钮：
      * 「2」可以是点赞数、未读数、集数，只有旁边写着跳过才说明它是个跳过键。
      */
-    private val COUNTDOWN_WORDS = listOf("跳过", "skip", "关闭")
+    // 刻意不收裸「关闭」：Edge 翻译气泡的 desc 就是「关闭按钮」，加上它会让
+    // 系统 UI 的关闭键在开屏窗内被误判成倒计时跳过键（2026-12-14 误触根因）。
+    // 真正的广告关闭走 SkipSources.sdkCloseHit / explicitAdClose 那条独立判据。
+    private val COUNTDOWN_WORDS = listOf("跳过", "skip")
 
     /** 微信「查看原图」按钮，允许后面跟 `（2.3MB）` 这类体积说明。 */
     private val ORIGINAL_BTN = Regex("""^查看原图[\s（(]*[\d.]*\s*[KMGT]?B?[）)]?$""")

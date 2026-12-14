@@ -51,6 +51,12 @@ object DecisionCore {
 
         if (!f.visible) return reject("节点不可见")
         if (!f.safeTarget) return reject("业务按钮 / 否定词，禁止点击")
+        // 系统 / 浏览器自带 UI 的关闭按钮（Edge 翻译气泡等）：不是广告控件，
+        // 哪怕开屏窗内、几何像角落关闭键、desc 写着「关闭按钮」也不点。
+        if (f.systemUiClose) return reject("系统 / 浏览器自带关闭按钮，不是广告")
+        // 裸「关闭 / 关闭按钮」措辞、没有明确广告信号：普通 UI 里遍地都是，
+        // 不能靠它拿「明确跳过 / 关闭文案 +45」被判成开屏广告（真机误触）。
+        if (f.bareCloseLabel) return reject("裸「关闭」措辞，非明确跳过广告")
         // 业务操作栏（action1 / like / coin / fav…）：同一个 id 在不同页面可以是
         // 完全不同的控件，点错的代价是改用户数据（B 站实测：开屏跳过与视频页点赞
         // 共用 `:id/action1`）。任何证据都不足以让它变成广告控件。

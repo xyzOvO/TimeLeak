@@ -54,6 +54,10 @@ TEST_CLASSES=(
   com.chengliu.app.core.SystemPkgsTest
   com.chengliu.app.data.RuleTierTest
   com.chengliu.app.core.HitGeometryTest
+  com.chengliu.app.core.RoundCountdownCloseTest
+  com.chengliu.app.core.SystemUiCloseDenyTest
+  com.chengliu.app.core.TrapExemptionTest
+  com.chengliu.app.core.ObservationLabelTest
   com.chengliu.app.core.HitMemoryTest
   com.chengliu.app.core.SubGuardShapeTest
   com.chengliu.app.core.BusinessActionIdTest

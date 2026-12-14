@@ -56,4 +56,16 @@ class SubGuardShapeTest {
         // 空内容由调用方的 `after == 0` 那条拦，形状检查不管。
         assertNull(SubGuard.shapeBlock(""))
     }
+
+    @Test
+    fun anyMatchesCountsAsRulesButExcludeMatchesDoesNotDoubleCount() {
+        // 社区续更源用 anyMatches 数组表达「或」选择器；只认 matches 会把
+        // 只用 anyMatches 的订阅判成 0 条、触发「没有解析出任何规则」误拦。
+        // 同一条规则里 excludeMatches 是排除条件，不能当成两条规则重复计。
+        val body = "{globalGroups:[{rules:[" +
+            "{matches:'[text=\"跳过\"]',excludeMatches:'[text=\"跳过片\"]'}," +
+            "{anyMatches:['[text=\"跳过广告\"]']}" +
+            "]}]}"
+        assertEquals(2, SubGuard.countRules(body))
+    }
 }

@@ -75,13 +75,19 @@ object SubGuard {
         return d.joinToString("") { "%02x".format(it) }
     }
 
-    /** 规则条数：DNS 名单按行解析，GKD 按 matches 字段粗统计。 */
+    /**
+     * 规则条数：DNS 名单按行解析，GKD 按 matches / anyMatches 字段粗统计。
+     * 新版 GKD 订阅用 anyMatches 数组表达「或」选择器，只数 matches 会把
+     * 整个订阅判成 0 条、触发「没有解析出任何规则」的误拦。
+     */
     fun countRules(content: String): Int {
         if (content.isBlank()) return 0
         return if (content.trimStart().startsWith("{")) {
-            // GKD 订阅是 JSON5：`matches: '...'` 与 `"matches": "..."` 两种都要认，
-            // 否则默认订阅会被误判成「一条规则都没有」而整个拦下。
-            Regex("""["']?matches["']?\s*:""").findAll(content).count()
+            // GKD 订阅是 JSON5：带不带引号、单引号双引号都要认；
+            // anyMatches 是新版等价写法，一起计入，避免新源被误判成空响应。
+            // [Mm] 认 anyMatches 的大写 M；负向后顾挡住 excludeMatches 里的
+            // Matches —— 那是同一条规则的排除条件，不是另一条规则。
+            Regex("""(?<![A-Za-z])["']?(?:any)?[Mm]atches["']?\s*:""").findAll(content).count()
         } else {
             val p = RuleParser.parseBoth(content)
             p.blocked.size + p.allowed.size

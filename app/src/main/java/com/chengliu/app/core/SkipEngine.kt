@@ -594,6 +594,11 @@ object SkipEngine {
             }
             val specs = ArrayList<Spec>()
             for (s in strings(rm["matches"])) specs.addAll(gkdSpecs(s, excludes))
+            // 新版 GKD 订阅把「或」关系的选择器拆成 anyMatches 数组。
+            // 语义和 matches 里用 || 串起来完全一样，漏读会让整条规则因
+            // specs 为空被丢弃 —— 社区续更源里这类规则有几十条，必须认。
+            // fastQuery 只是 gkd-kit 的加速索引，不参与判定，忽略即可。
+            for (s in strings(rm["anyMatches"])) specs.addAll(gkdSpecs(s, excludes))
             if (specs.isEmpty()) continue
             val acts = HashSet<String>()
             for (s in strings(rm["activityIds"])) {

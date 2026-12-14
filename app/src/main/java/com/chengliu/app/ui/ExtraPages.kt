@@ -502,7 +502,9 @@ fun ObservePage() {
                 ExNote("还没有识别记录。打开观察模式并启动任意带开屏广告的应用，这里会显示命中的文本、ID、可点击状态、规则与判定。" +
                     "如果一直是空的，往下看「扫描心跳」，那里会写清是没扫到、还是扫到了没认出来。")
             } else {
-                list.forEach { o -> ObservationCard(o) }
+                // 默认折叠：一次识别十几条时，一行摘要足够扫；点开才看完整依据。
+                // 用 at+rule 当 key，去重刷新替换记录时不会让已展开的卡片错位。
+                list.forEach { o -> ObservationCard(o, key = "${o.at}-${o.rule}") }
             }
             Spacer(Modifier.height(8.dp))
             DestructiveButton(
@@ -565,9 +567,13 @@ fun ObservePage() {
 @Composable
 private fun RejectRow(r: Reject) {
     val ui = LocalUi.current
+    // 与识别记录一致：默认折叠，点开才看目标与原因。key 用记录身份，
+    // 刷新替换记录时不会让已展开的行错位。
+    var expanded by remember("${r.at}-${r.reason}-${r.target}") { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
+            .clickable { expanded = !expanded }
             .padding(vertical = 6.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(ui.bg)
@@ -580,13 +586,15 @@ private fun RejectRow(r: Reject) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            "目标：${r.target.ifEmpty { "(无文案)" }}",
-            fontSize = 12.sp,
-            color = ui.text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (expanded) {
+            Text(
+                "目标：${r.target.ifEmpty { "(无文案)" }}",
+                fontSize = 12.sp,
+                color = ui.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Text(
             "判定：${r.level.label} · ${r.kind.label} · ${r.action.label}",
             fontSize = 11.sp,
@@ -594,6 +602,10 @@ private fun RejectRow(r: Reject) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!expanded) {
+            Text("▾ 点开看目标与原因", fontSize = 10.sp, color = ui.sub)
+            return@Column
+        }
         Text(
             "原因：${r.reason.ifEmpty { "未记录" }}",
             fontSize = 11.sp,
@@ -608,6 +620,9 @@ private fun RejectRow(r: Reject) {
 @Composable
 private fun BeatRow(b: ScanBeat) {
     val ui = LocalUi.current
+    // 心跳最多 40 条，全铺开一屏放不下：默认只留应用名 + 结论，
+    // 点开才看耗时分解与备注。key 用记录身份，刷新替换时展开态不错位。
+    var expanded by remember("${b.at}-${b.appLabel}-${b.result}") { mutableStateOf(false) }
     val color = when (b.result) {
         BeatResult.HIT -> ui.active
         BeatResult.NO_TREE, BeatResult.EMPTY, BeatResult.POLICY -> ui.warn
@@ -616,6 +631,7 @@ private fun BeatRow(b: ScanBeat) {
     Column(
         Modifier
             .fillMaxWidth()
+            .clickable { expanded = !expanded }
             .padding(vertical = 5.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(ui.bg)
@@ -631,6 +647,12 @@ private fun BeatRow(b: ScanBeat) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(fmt(b.at), fontSize = 10.sp, color = ui.sub)
+        }
+        if (!expanded) {
+            Text(b.result.label, fontSize = 11.sp, color = color, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            Text("▾ 点开看耗时与详情", fontSize = 10.sp, color = ui.sub)
+            return@Column
         }
         Text(
             buildString {
@@ -675,11 +697,14 @@ private fun BeatRow(b: ScanBeat) {
 }
 
 @Composable
-private fun ObservationCard(o: Observation) {
+private fun ObservationCard(o: Observation, key: String) {
     val ui = LocalUi.current
+    // 默认收起；跨重组保留展开状态（按记录身份存），刷新去重也不会跳回折叠。
+    var expanded by remember(key) { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
+            .clickable { expanded = !expanded }
             .padding(vertical = 8.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(ui.bg)
@@ -692,8 +717,13 @@ private fun ObservationCard(o: Observation) {
         Spacer(Modifier.height(6.dp))
         Text("识别到目标：", fontSize = 12.sp, color = ui.accent)
         Spacer(Modifier.height(4.dp))
-        Text("文本：${o.text.ifEmpty { "(无)" }}", fontSize = 12.sp, color = ui.text, maxLines = 1,
-            overflow = TextOverflow.Ellipsis)
+        // 文本为空时显示 desc 并标来源，避免 Edge「关闭按钮」这类只有描述、
+        // 没有文字的误触点在观察界面里显示成「文本：(无)」，看不出点了什么。
+        Text(
+            "${if (o.text.isEmpty()) "描述" else "文本"}：${o.text.ifEmpty { o.desc }.ifEmpty { "(无)" }}",
+            fontSize = 12.sp, color = ui.text, maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Text("ID：${o.id.ifEmpty { "(无)" }}", fontSize = 12.sp, color = ui.text, maxLines = 1,
             overflow = TextOverflow.Ellipsis)
         Text("可点击：${if (o.clickable) "是" else "否"}", fontSize = 12.sp, color = ui.text)
@@ -705,6 +735,11 @@ private fun ObservationCard(o: Observation) {
                 Confidence.MID -> ui.warn
                 Confidence.LOW -> ui.sub
             })
+        if (!expanded) {
+            Spacer(Modifier.height(4.dp))
+            Text("▾ 点开看操作与判定依据", fontSize = 10.sp, color = ui.sub)
+            return@Column
+        }
         Text(
             "操作：${if (o.action == DecisionAction.OBSERVE) "观察模式，未点击" else o.action.label}",
             fontSize = 12.sp,

@@ -16,18 +16,23 @@ object SkipSources {
     /**
      * 默认订阅源（GKD 格式的 dist JSON5）。
      *
-     * 只放确定能在国内直连的一个：npmmirror 的 GKD 官方订阅，覆盖 610 个 App。
-     * raw.githubusercontent / jsDelivr 在实测中会被 TCP reset，放进来只会让
-     * 用户看到「更新失败」，不如留空让人自己加。
+     * 官方 gkd-kit 订阅 2024-02 起已停止维护（v185 / 610 App），社区续更源
+     * id667 接手后到 v662 / 1023 App / 2500+ 规则组，每日自动更新。
+     * 用它自己的国内直连镜像（Cloudflare Pages），实测可直连拉到 1.4MB；
+     * raw.githubusercontent / jsDelivr 在国内会被 TCP reset，不放进来。
      */
     val DEFAULT_SUBS: List<String> = listOf(
-        "https://registry.npmmirror.com/@gkd-kit/subscription/latest/files/dist/gkd.json5",
+        "https://gkd-subscription-667.pages.dev/gkd.json5",
     )
 
-    /** 已知在国内直连不通的源，界面上做一次自动替换。 */
+    /**
+     * 需要自动替换掉的旧源：一类是国内连不通的镜像，另一类是已停止维护的
+     * 官方订阅。老用户升级后进了订阅页就会把这些换成 [DEFAULT_SUBS]。
+     */
     fun isDeadSource(url: String): Boolean =
         url.contains("raw.githubusercontent.com") || url.contains("cdn.jsdelivr.net") ||
-            url.contains("fastly.jsdelivr.net")
+            url.contains("fastly.jsdelivr.net") ||
+            url.contains("registry.npmmirror.com/@gkd-kit/subscription")
 
     /**
      * 广告 SDK 的「跳过按钮」控件 id 特征。
@@ -180,5 +185,67 @@ object SkipSources {
         if (s != "×" && s != "✕" && s != "x" && s != "X" && s != "✖") return false
         if (screenW <= 0 || screenH <= 0) return false
         return right > screenW * 0.6f && top < screenH * 0.35f
+    }
+
+    /**
+     * 系统 / 浏览器自带 UI 的关闭按钮 —— 2026-12-14 Edge 翻译气泡误触。
+     *
+     * 这类控件的 id 是浏览器或系统组件的正常命名，和广告 SDK 的 `tt_splash_close`
+     * 完全不是一回事。哪怕它在开屏时间窗内被扫到、几何像角落按钮、desc 写着
+     * 「关闭按钮」，也不该进候选。只认明确的包名 + 命名组合，不泛化到普通 close。
+     */
+    fun isSystemUiClose(viewId: String): Boolean {
+        if (viewId.isEmpty()) return false
+        val seg = viewId.substringAfterLast('/').lowercase()
+        val full = viewId.lowercase()
+        if (seg.contains("edge_translate_close")) return true
+        if (seg == "closebutton" && full.contains("android:id/")) return true
+        if (full.startsWith("com.android.systemui:") && seg.contains("close")) return true
+        if (full.startsWith("com.google.android.gms:") && seg.contains("close")) return true
+        if (full.startsWith("com.microsoft.emmx:") && seg.contains("translate") && seg.contains("close")) return true
+        return false
+    }
+
+    /**
+     * 裸「关闭 / 关闭按钮 / close」措辞 —— 2026-12-15 真机记录 2 的漏网路径。
+     *
+     * 那次 ID 为空，只靠 desc「关闭按钮」命中 builtin 拿到 +45 被自动点击。
+     * 通用关闭键在普通 UI 里遍地都是，和假按钮几何完全同形；只有广告 SDK id
+     * 或「关闭广告」这类明确文案才放行。纯图标「×」不在此列（真开屏靠它跳过）。
+     */
+    private val BARE_CLOSE = Regex("""^(关闭|关闭按钮|close|close button)$""", RegexOption.IGNORE_CASE)
+    private val ICON_CROSS = Regex("""^[×✕xX✖]$""")
+
+    fun isBareCloseLabel(text: String, desc: String, id: String): Boolean {
+        if (isSystemUiClose(id)) return true
+        if (sdkCloseHit(id) || sdkHit(id)) return false
+        for (raw in arrayOf(text, desc)) {
+            val s = raw.trim().lowercase()
+            if (s.isEmpty() || s.length > 12) continue
+            if (ICON_CROSS.matches(s)) continue
+            // 明确广告文案优先放行，不被裸关闭归一类。
+            if (EXPLICIT_AD_CLOSE.any { s.contains(it) }) return false
+            if (BARE_CLOSE.matches(s)) return true
+        }
+        return false
+    }
+
+    /**
+     * 「整屏可点祖先」豁免的收紧判据：只给强广告证据，裸「跳过 / 关闭」不给。
+     *
+     * 普通 UI 里这两个字遍地都是，和假按钮的几何完全同形；记录 3 就是只凭
+     * 裸「跳过」把 trapAncestor 豁免掉，探针于是去点了整屏广告图（落地页）。
+     * 命中广告 SDK 关闭控件 id，或明确写着「跳过广告 / 关闭此广告」这类文案，
+     * 才算强证据。系统 / 浏览器自带 close 一律不给豁免。
+     */
+    fun trapExemption(text: String, desc: String, id: String): Boolean {
+        if (isSystemUiClose(id)) return false
+        if (sdkCloseHit(id) || sdkHit(id)) return true
+        for (raw in arrayOf(text, desc)) {
+            val s = raw.trim().lowercase()
+            if (s.isEmpty() || s.length > 12) continue
+            if (EXPLICIT_AD_CLOSE.any { s.contains(it) }) return true
+        }
+        return false
     }
 }

@@ -74,4 +74,15 @@ class SkipEngineLoadTest {
             SkipEngine.scopedHit("com.demo", null, "跳过", "", "", 1000L),
         )
     }
+
+    @Test
+    fun anyMatchesSelectorIsLoaded() {
+        val gkd = """{"apps":[{"id":"com.demo","groups":[{"matchTime":9000,"rules":[{"anyMatches":["[text*=\"跳过广告\"]"]}]}]}]}"""
+        SkipEngine.ensureLoaded(gkd, "")
+        assertEquals(1, SkipEngine.ruleCount())
+        assertEquals(
+            SkipEngine.Action.CLICK,
+            SkipEngine.scopedHit("com.demo", null, "跳过广告", "", "", 1000L),
+        )
+    }
 }

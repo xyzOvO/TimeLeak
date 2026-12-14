@@ -2292,6 +2292,10 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
             val fixed = (live + SkipSources.DEFAULT_SUBS).distinct()
             prefs.skipSubs = fixed.toSet()
             subs = fixed.sorted()
+            // 老用户的白名单快照里只有停更的旧源；不把新默认源加进去，
+            // refresh() 会当成「未信任来源」直接跳过，等于换了源却不生效。
+            val trusted = prefs.subWhitelist.toMutableSet()
+            if (trusted.addAll(SkipSources.DEFAULT_SUBS)) prefs.subWhitelist = trusted
         }
         if (prefs.skipSubCache.isNotBlank() || prefs.customRules.isNotBlank()) {
             withContext(Dispatchers.Default) {
@@ -2722,7 +2726,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
                 val st = readSkipAdStatus(ctx, want).status
                 if (want && st != SkipAdStatus.RUNNING && st != SkipAdStatus.OBSERVING) {
                     message = if (openAccessibilitySettings(ctx)) {
-                        "请在「已安装的服务」里找到 Time Leak 跳过广告并开启"
+                        "请在「已安装的服务」里找到 ⭐Time Leak跳过广告⭐ 并开启"
                     } else {
                         "无法打开无障碍设置，请手动前往系统设置"
                     }
@@ -2750,7 +2754,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
             SkipAdStatus.OFF ->
                 Note("上方开关还没打开。打开后还需要在系统设置里授权无障碍服务，跳过才会工作。")
             SkipAdStatus.NEED_PERMISSION ->
-                Note("系统设置里没有开启「Time Leak 跳过广告」。点下面按钮，在「已安装的服务」里找到它并打开。")
+                Note("系统设置里没有开启「⭐Time Leak跳过广告⭐」。点下面按钮，在「已安装的服务」里找到它并打开。")
             SkipAdStatus.NOT_CONNECTED ->
                 Note("系统显示已授权，但本应用的无障碍服务没有真正连上。小米 / 澎湃常见于省电策略把服务冻住：去系统设置把这个开关关掉再开一次，并把省电策略设为「无限制」。")
             SkipAdStatus.OBSERVING ->
@@ -2781,7 +2785,7 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
                 },
                 {
                     message = if (openAccessibilitySettings(ctx)) {
-                        "请在「已安装的服务」里找到 Time Leak 跳过广告并开启"
+                        "请在「已安装的服务」里找到 ⭐Time Leak跳过广告⭐ 并开启"
                     } else {
                         "无法打开无障碍设置，请手动前往系统设置"
                     }
@@ -2915,6 +2919,9 @@ private fun SkipAdPage(ctx: Context, prefs: AppPrefs, scope: kotlinx.coroutines.
             modifier = Modifier.clickable {
                 subs = SkipSources.DEFAULT_SUBS.sorted()
                 prefs.skipSubs = subs.toSet()
+                // 「恢复默认订阅源」也要信任新源，否则点完立即更新直接跳过它。
+                val trusted = prefs.subWhitelist.toMutableSet()
+                if (trusted.addAll(SkipSources.DEFAULT_SUBS)) prefs.subWhitelist = trusted
                 message = "已恢复默认订阅源，点「立即更新」生效"
             },
         )
