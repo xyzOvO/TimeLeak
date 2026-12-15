@@ -136,7 +136,10 @@ object DecisionCore {
         var upgraded = false
         if (level == Confidence.MID && f.evidenceRepeat &&
             score >= Weights.MID_UPGRADE_MIN &&
-            (f.sdkId || f.sdkClose || f.explicitText || f.corner || f.scopedRule)
+            // 订阅规则是软证据（作者未必逐条验证过），和坐标 / 纯推断同类，
+            // 不能靠「同一目标重复出现」把自己刷成可点击。2026-12-15 B 站
+            // 播放器误触：关闭弹幕 / 更多菜单靠订阅规则二次升级成 57→HIGH。
+            (f.sdkId || f.sdkClose || f.explicitText || f.corner)
         ) {
             level = Confidence.HIGH
             upgraded = true

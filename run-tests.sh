@@ -61,6 +61,9 @@ TEST_CLASSES=(
   com.chengliu.app.core.HitMemoryTest
   com.chengliu.app.core.SubGuardShapeTest
   com.chengliu.app.core.BusinessActionIdTest
+  com.chengliu.app.core.BiliMistouchTest
+  com.chengliu.app.core.CrossAppMistouchTest
+  com.chengliu.app.core.MistouchHardeningTest
   com.chengliu.app.core.HitRankerTest
   com.chengliu.app.core.EffectVerdictTest
   com.chengliu.app.core.InstallerPassthroughTest

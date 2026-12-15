@@ -26,7 +26,12 @@ data class SkipPolicy(val mode: PolicyMode, val preset: Boolean = true) {
         if (!kind.clickable) return false
         if (kind == AdKind.SPLASH && !mode.splash) return false
         if (kind == AdKind.POPUP && !mode.popup) return false
-        if (!mode.textGuess && (reason == HitReason.SUBSCRIPTION || reason == HitReason.TEXT_GUESS)) {
+        // 与 DecisionCore.policyAllows() 保持一致：补位图标 / 几何猜测同属推断式证据，
+        // 保守档（textGuess=false）一律不许。MEMORY 是复核生效过的强证据，不受此限。
+        if (!mode.textGuess && (
+                reason == HitReason.SUBSCRIPTION || reason == HitReason.TEXT_GUESS ||
+                    reason == HitReason.SIBLING_ICON || reason == HitReason.GEOMETRY)
+        ) {
             return false
         }
         if (!mode.gesture && reason == HitReason.COORDINATE) return false

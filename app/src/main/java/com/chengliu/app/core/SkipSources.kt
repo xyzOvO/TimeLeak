@@ -93,8 +93,28 @@ object SkipSources {
      */
     private val BUSINESS_ID = Regex(
         "(^|[_.-])(action[1-9]|like|liked|digg|thumbup|thumb_up|coin|fav|favorite|" +
-            "collect|share|comment|danmaku|follow|subscribe)($|[_.-])",
+            "collect|share|comment|danmaku|follow|subscribe|more|menu|dislike|" +
+            "action0|action1[0-9])($|[_.-])",
     )
+
+    /**
+     * 强业务词：即使 id 里同时带 skip / close 这类"自述跳过"修饰，也仍然是业务控件。
+     *
+     * 2026-12-15 全量审计发现 [BUSINESS_EXEMPT] 是 `containsMatchIn` 无差别子串匹配：
+     * `skip_btn_settings`、`close_ad_settings` 含 skip/close 就被永久豁免业务保护，
+     * 又被 SDK_ID_TOKENS 的 "skip_btn" / "close_ad" 当广告控件命中，点了就是改设置。
+     * 这里让强业务词优先于豁免。刻意**不收** like / action —— 那是豁免要保住的
+     * `skip_action1` / `action2_close` 真跳过按钮。
+     */
+    private val STRONG_BUSINESS = Regex(
+        "(^|[_.-])(settings?|menu|more|profile|user|cart|order|search|" +
+            "fullscreen|speed|quality|subtitle|vip|member|download|cache|" +
+            "refresh|tab|image|avatar|back|cancel|confirm|ok|submit|" +
+            "play|pause|prev|next|episode|danmaku)($|[_.-])",
+    )
+
+    /** 驼峰 id（`moreBtn` / `btnSettings`）转下划线，保住正则的词边界语义。 */
+    private val CAMEL_BOUNDARY = Regex("(?<=[a-z0-9])(?=[A-Z])")
 
     /**
      * 反例：id 里自己写着「跳过 / 关闭」的，名字再像操作栏也不是操作栏。
@@ -106,8 +126,10 @@ object SkipSources {
     /** 该控件 id 是否属于业务操作栏（点了就是改用户数据，不是跳过广告）。 */
     fun businessActionId(viewId: String): Boolean {
         if (viewId.isEmpty()) return false
-        val seg = viewId.substringAfterLast('/').substringAfterLast(':').lowercase()
+        val raw = viewId.substringAfterLast('/').substringAfterLast(':')
+        val seg = CAMEL_BOUNDARY.replace(raw, "_").lowercase()
         if (seg.isEmpty() || seg.length > 32) return false
+        if (STRONG_BUSINESS.containsMatchIn(seg)) return true
         if (BUSINESS_EXEMPT.containsMatchIn(seg)) return false
         return BUSINESS_ID.containsMatchIn(seg)
     }

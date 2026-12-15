@@ -599,6 +599,7 @@ class SkipAdService : AccessibilityService() {
         val fromOther = from == null || from != pkg
         if (from != null && from != pkg) {
             if (prefs.shakeBlock &&
+                !observe &&
                 ShakeGuard.shouldBack(from, pkg, now, lastInteractAt, fgAt)
             ) {
                 if (performGlobalAction(GLOBAL_ACTION_BACK)) {
@@ -1328,7 +1329,15 @@ class SkipAdService : AccessibilityService() {
                 ) return
                 when (SkipEngine.scopedHit(realPkg, t.activity, r.text, r.desc, r.id, windowAge, r.cls)) {
                     SkipEngine.Action.CLICK -> if (click(r, now, HitReason.SUBSCRIPTION)) return
-                    SkipEngine.Action.BACK -> if (doBack(now)) return
+                    SkipEngine.Action.BACK -> {
+                        // 订阅的 action:back 是全局返回键，代价比点击更高，
+                        // 业务菜单控件命中它等于替用户退出当前页面。
+                        if (SkipSources.businessActionId(r.id)) continue
+                        // 保守档（textGuess=false，界面写明"不认订阅推断"）不许
+                        // 订阅规则按返回键。用户自己写死的弹窗 back 不受此限。
+                        if (!currentPolicy.mode.textGuess) continue
+                        if (doBack(now)) return
+                    }
                     null -> {}
                 }
             }

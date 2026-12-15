@@ -263,6 +263,8 @@ object SkipEngine {
         "不可", "无法", "不能", "跳过片", "跳过剧", "跳过章节",
         "跳过本次", "跳过此步", "跳过此章", "跳过片头", "跳过片尾",
         "跳过设置向导", "跳过此流程", "不再提示",
+        // 英文观看操作：Skip Intro / Skip Chapter 是正片观看，不是广告跳过。
+        "skip intro", "skip chapter", "skip credits", "skip opening",
     )
 
     private val ID_SKIP = Regex("(^|[_-])(skip|skipad|adskip|splashskip|tvskip|btnskip)($|[_-])")
@@ -291,8 +293,9 @@ object SkipEngine {
     }
 
     private fun enSkip(low: String): Boolean =
-        low == "skip" || low.startsWith("skip ") || low.startsWith("skip|") ||
-            low.endsWith(" skip") || SKIP_NUM.containsMatchIn(low)
+        // 收紧：去掉 startsWith("skip ") 的泛化，否则 "Skip Intro / Skip Chapter"
+        // 这类正片观看操作会被 builtinHit 判成明确跳过（数字倒计时走 SKIP_NUM / BARE_SKIP）。
+        low == "skip" || low.endsWith(" skip") || SKIP_NUM.containsMatchIn(low)
 
     // ---------------- 订阅 / 自定义 规则命中 ----------------
 
@@ -379,7 +382,10 @@ object SkipEngine {
         if (cacheSnap === s && cachePkg == pkg) return cacheGroups
         val list = ArrayList<GkdGroup>(4)
         for (g in s.groups) {
-            if (g.pkg == null || (pkg != null && pkg.equals(g.pkg, true))) list.add(g)
+            // 全局组（无包名）只走 globalHit 弱证据，不能混进 scopedHit 冒充
+            // 「带包名强证据」。2026-12-15 审计：混入后 scopedRule+globalRule 双重计分，
+            // 叠加 action:back 还能直接绕过 DecisionCore 触发全局返回键。
+            if (g.pkg != null && pkg != null && pkg.equals(g.pkg, true)) list.add(g)
         }
         cachePkg = pkg
         cacheSnap = s
@@ -392,9 +398,15 @@ object SkipEngine {
         val s = (text.ifEmpty { desc }).trim()
         if (s.isEmpty()) return true
         if (s.length > 12) return false
-        val low = s.lowercase()
-        if (CTA.any { low.contains(it) }) return false
-        if (DENY.any { low.contains(it) }) return false
+        // text / desc 分别过一遍 CTA / DENY：广告证据允许从 desc 拿（订阅 desc*=），
+        // 那兜底也必须覆盖 desc，否则 text="×" + desc="关闭弹幕" 就能绕过整条链。
+        // 长度检查只对主文案做，避免误伤 desc 带长篇行为描述的真跳过按钮。
+        for (raw in arrayOf(text, desc)) {
+            val low = raw.trim().lowercase()
+            if (low.isEmpty()) continue
+            if (CTA.any { low.contains(it) }) return false
+            if (DENY.any { low.contains(it) }) return false
+        }
         return true
     }
 
@@ -427,6 +439,16 @@ object SkipEngine {
         "关闭通知", "关闭提醒", "关闭引导", "关闭教程", "关闭说明", "关闭设置",
         "关闭定位", "关闭推送", "关闭自动", "关闭省电", "关闭夜间", "关闭护眼",
         "关闭推荐", "关闭浮层", "关闭提示", "不感兴趣", "减少此类",
+        // 播放器开关：「关闭弹幕 / 字幕」是用户自己的观看设置，不是广告关闭。
+        // 2026-12-15 B 站实测：订阅规则命中「关闭弹幕」被当开屏广告点了。
+        "关闭弹幕", "关弹幕", "关闭字幕", "关闭弹幕开关",
+        // 同类变体：简写 / 设置面板 / 评论开关 / 正片观看操作。
+        "关字幕", "弹幕设置", "弹幕开关", "弹幕列表", "关闭评论",
+        "跳过开场", "跳过动画", "跳过彩蛋", "跳过预告",
+        // 英文观看操作（带 skip 前缀，不误伤单词 intro / chapter）。
+        "skip intro", "skip chapter", "skip credits", "skip opening",
+        // 「关闭广告 + 业务后缀」是设置项，不是广告关闭按钮。
+        "关闭广告推荐", "关闭广告设置", "跳过广告提醒", "关闭广告推送", "广告设置",
     )
 
     /** 自定义 keywords 规则（全局，仅开屏窗口生效）。 */
@@ -590,7 +612,7 @@ object SkipEngine {
             // 里面若写了取反条件属于双重否定、语义混乱，按「宁可漏点」丢掉，
             // 所以给它一个临时列表接住副作用，不混进本规则的 excludes。
             for (s in strings(rm["excludeMatches"])) {
-                excludes.addAll(gkdSpecs(s, mutableListOf()))
+                excludes.addAll(gkdSpecs(s, mutableListOf(), isExclude = true))
             }
             val specs = ArrayList<Spec>()
             for (s in strings(rm["matches"])) specs.addAll(gkdSpecs(s, excludes))
@@ -623,7 +645,11 @@ object SkipEngine {
      * vid 最准（SDK 皮肤资源名），text 次之；`name` 是类名，单独出现时太泛，
      * 直接丢掉，宁可漏点也不要在正文里乱点。
      */
-    private fun gkdSpecs(selector: String, excludes: MutableList<Spec>): List<Spec> {
+    private fun gkdSpecs(
+        selector: String,
+        excludes: MutableList<Spec>,
+        isExclude: Boolean = false,
+    ): List<Spec> {
         val out = ArrayList<Spec>()
         for (m in NEG_CONTAINS.findAll(selector)) {
             val attr = m.groupValues[1].lowercase()
@@ -692,7 +718,9 @@ object SkipEngine {
                 byId.isNotEmpty() -> byId
                 byText.isNotEmpty() -> byText
                 byDesc.isNotEmpty() -> byDesc
-                else -> byName.filter { CLASS_HINT.containsMatchIn(it.value) }
+                // CLASS_HINT 白名单对 matches 是对的（宁可漏点）；套到 excludeMatches
+                // 上方向反了 —— 丢掉一条排除 = 更可能误点。排除侧保留全部类名条件。
+                else -> if (isExclude) byName else byName.filter { CLASS_HINT.containsMatchIn(it.value) }
             }
             if (clauses.isEmpty()) continue
             out.add(Spec(listOf(clauses)))
