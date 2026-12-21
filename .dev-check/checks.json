@@ -1,0 +1,11 @@
+{
+  "checks": [
+    {
+      "name": "JVM 单元测试（run-tests.sh）",
+      "type": "test",
+      "cmd": ["D:\\Git\\bin\\bash.exe", "run-tests.sh"],
+      "cwd": ".",
+      "timeout": 300
+    }
+  ]
+}

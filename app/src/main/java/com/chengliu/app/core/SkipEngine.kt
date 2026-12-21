@@ -246,6 +246,10 @@ object SkipEngine {
         "跳过广告", "点击跳过", "跳过此页", "跳过开屏", "广告跳过", "跳过提示",
         "跳过此广告", "跳过该广告", "关闭广告", "关闭此广告", "关闭该广告",
         "关闭推广", "跳过推广", "skip ad", "skip ads", "skip this ad", "close ad",
+        // 高频开屏 CTA：带「立即 / 马上 / 立刻」前缀的跳过，以及倒计时归零后的
+        // 「跳过 >>」。这些是广告跳过里最常见的写法，之前漏掉导致拿不到
+        // explicitText 硬信号 → 只剩订阅软证据卡在 MID，只记录不点击。
+        "立即跳过", "马上跳过", "立刻跳过", "赶紧跳过",
     )
 
     /**
@@ -257,6 +261,9 @@ object SkipEngine {
     private val BARE_SKIP = Regex(
         """^(跳过|skip)\s*[（(]?\s*\d*\s*[s秒]?\s*[)）]?\s*[>»›→]?$""",
     )
+
+    /** 「跳过 >>>」「跳过 >」这类倒计时结束后的箭头写法。 */
+    private val SKIP_ARROW = Regex("""^跳过\s*[>»›→]{1,4}$""")
 
     /** 否定式 / 明显是正文的措辞，命中就不该点。 */
     private val NEG = listOf(
@@ -281,6 +288,7 @@ object SkipEngine {
             if (NEG.any { low.contains(it) }) continue
             if (STRONG.any { low.contains(it) }) return true
             if (BARE_SKIP.matches(low)) return true
+            if (SKIP_ARROW.matches(low)) return true
             if (enSkip(low)) return true
         }
         if (id.isNotEmpty()) {
@@ -295,7 +303,8 @@ object SkipEngine {
     private fun enSkip(low: String): Boolean =
         // 收紧：去掉 startsWith("skip ") 的泛化，否则 "Skip Intro / Skip Chapter"
         // 这类正片观看操作会被 builtinHit 判成明确跳过（数字倒计时走 SKIP_NUM / BARE_SKIP）。
-        low == "skip" || low.endsWith(" skip") || SKIP_NUM.containsMatchIn(low)
+        low == "skip" || low.endsWith(" skip") || SKIP_NUM.containsMatchIn(low) ||
+            low == "skip now"
 
     // ---------------- 订阅 / 自定义 规则命中 ----------------
 

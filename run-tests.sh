@@ -44,6 +44,7 @@ TEST_CLASSES=(
   com.chengliu.app.core.FloodGuardTest
   com.chengliu.app.core.UpdateCheckerTest
   com.chengliu.app.core.SkipEngineNegationTest
+  com.chengliu.app.core.SkipCtaRegressionTest
   com.chengliu.app.core.ClickTargetTest
   com.chengliu.app.core.ExtraRulesInstallTest
   com.chengliu.app.core.ExtraRulesTest
