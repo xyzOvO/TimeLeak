@@ -590,7 +590,7 @@ class SkipAdService : AccessibilityService() {
             handler.postDelayed(extraRescan, EXTRA_RESCAN_MS)
             handler.postDelayed(extraRescan, EXTRA_RESCAN_MS * 4)
         }
-        if (act.contains("ImageGalleryUI")) {
+        if (isWeChatGallery(act)) {
             handler.removeCallbacks(galleryRescan)
             handler.postDelayed(galleryRescan, GALLERY_RESCAN_MS)
             handler.postDelayed(galleryRescan, GALLERY_RESCAN_MS * 5)
@@ -1559,7 +1559,7 @@ class SkipAdService : AccessibilityService() {
         val inWeChat = realPkg == ExtraRules.WECHAT_PKG
         val act = curAct ?: ""
         val sendOriginalQuiet = now - lastSendOriginalAt < SEND_ORIGINAL_GAP_MS
-        val onGallery = inWeChat && act.contains("ImageGalleryUI")
+        val onGallery = inWeChat && isWeChatGallery(act)
         val onPicker = inWeChat && (
             act.contains("AlbumPreviewUI") ||
                 nodes.any { it.desc.contains("原图") && it.desc.contains("复选框") }
@@ -1591,10 +1591,9 @@ class SkipAdService : AccessibilityService() {
         // 文字轮没命中：有的版本把「查看原图」画在自绘视图里，树里一个字都读不到
         // （真机实测整页 25 个节点，只有底部四个按钮的 desc）。这种情况退到坐标兜底，
         // 但只在「预览页结构完全对上」时才出手，见 ExtraRules.wechatGalleryTap。
-        if (extraWechat && realPkg == ExtraRules.WECHAT_PKG &&
-            curAct?.contains("ImageGalleryUI") == true
-        ) {
+        if (extraWechat && realPkg == ExtraRules.WECHAT_PKG && isWeChatGallery(act)) {
             val p = ExtraRules.wechatGalleryTap(nodes, screen.width(), screen.height())
+                ?: ExtraRules.wechatGalleryTapUnclickablePill(nodes, screen.width(), screen.height())
             if (p != null) return extraTapOriginal(p, now)
         }
         // 排障用：能一眼看出是「没扫到候选」还是「文案/尺寸没对上」。
@@ -1703,6 +1702,13 @@ class SkipAdService : AccessibilityService() {
     }
 
     // ---- 截屏兜底：微信 8.0.80+ 无障碍树为空时，从像素认「原图」圆圈 ----
+
+    /** 微信图片预览页 Activity 名（旧版 ImageGalleryUI，新版可能改叫 GalleryReportUI 等）。 */
+    private fun isWeChatGallery(act: String?): Boolean {
+        if (act.isNullOrEmpty()) return false
+        return act.contains("ImageGalleryUI") || act.contains("GalleryReportUI") ||
+            act.contains("GalleryUI")
+    }
 
     @Volatile
     private var shotExec: java.util.concurrent.ExecutorService? = null

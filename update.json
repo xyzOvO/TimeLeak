@@ -1,16 +1,14 @@
 {
-  "version": "1.8.8",
-  "versionCode": 46,
+  "version": "1.8.9",
+  "versionCode": 47,
   "changelog": [
-    "修复高频开屏跳过失效：补齐「立即跳过 / 马上跳过 / 立刻跳过 / 跳过 >>」等常见 CTA 内置词表，重新拿到明确文案硬信号，可正常自动点击。",
-    "补充英文「skip now」识别；倒计时箭头的「跳过 >>」写法不再漏判。",
-    "仅扩充内置词表，误触防线保持不变：跳过片头片尾、关闭弹幕、skip intro/chapter 等观看类操作仍被排除。",
-    "新增跳过 CTA 端到端回归测试，确认明确跳过文案能走完决策链自动点击，同时观看类文案不被误判。"
+    "修复微信新版图片预览页左下角「查看原图」失效：兼容「查看原图 221K」这类无括号体积文案，并补充新版底部栏结构兜底点击。",
+    "图片预览页 Activity 名兼容 ImageGalleryUI / GalleryReportUI / GalleryUI，降低微信版本更新导致的失效概率。"
   ],
   "downloadUrl": "https://cdn.jsdelivr.net/gh/xyzOvO/TimeLeak@main/app-release.apk",
-  "sha256": "CAA1E0DAD8071ADA970F85561D477A09C025658AA0CC0EF1CA056E72F3DEC48E",
+  "sha256": "c8194342bcaf785dc5e2f0092f56baa840ebed5f3daa747312dc4d7c5143ebc8",
   "fileSize": 8165958,
-  "publishedAt": "2026-12-21",
-  "notes": "修复「立即跳过 / 马上跳过 / 跳过 >>」等高频开屏跳过文案失效，补齐内置词表并新增回归测试；误触防线不变。",
+  "publishedAt": "2026-12-23",
+  "notes": "修复微信新版图片预览页左下角「查看原图 221K」文案与结构兜底识别，兼容新版 Activity 名。",
   "apk": "https://cdn.jsdelivr.net/gh/xyzOvO/TimeLeak@main/app-release.apk"
 }

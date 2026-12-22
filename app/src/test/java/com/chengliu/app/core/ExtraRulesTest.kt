@@ -127,6 +127,11 @@ class ExtraRulesTest {
             "查看原图（2.3MB）",
             match(listOf(node("查看原图（2.3MB）")), pkg = ExtraRules.WECHAT_PKG)?.label,
         )
+        // 微信新版：胶囊里直接是「查看原图 221K」，没有括号、没有 B。
+        assertEquals(
+            "查看原图 221K",
+            match(listOf(node("查看原图 221K")), pkg = ExtraRules.WECHAT_PKG)?.label,
+        )
         assertNull(match(listOf(node("查看原图并下载")), pkg = ExtraRules.WECHAT_PKG))
     }
 
@@ -421,6 +426,40 @@ class ExtraRulesTest {
         // 铺满屏幕那层容器也是「不带文字的可点控件」，但它不是胶囊，不能当成目标。
         val p = ExtraRules.wechatGalleryTap(gallery(pill = false), screenW, screenH)
         assertNull(p)
+    }
+
+    /** 2026-12-22 微信新版：底部控件行上移到 93.25%，「查看原图 221K」胶囊在 42..344。 */
+    @Test
+    fun wechatGalleryTapUnclickablePillNewWechatBottomRow() {
+        val nodes = listOf(
+            node("", left = 0, top = 0, right = 1080, bottom = 2200, clickable = true),
+            node("", left = 700, top = 2234, right = 762, bottom = 2292, clickable = true),
+            node("", left = 812, top = 2234, right = 874, bottom = 2292, clickable = true),
+            node("", left = 924, top = 2234, right = 986, bottom = 2292, clickable = true),
+            node("", left = 1016, top = 2234, right = 1072, bottom = 2292, clickable = true),
+            node("查看原图 221K", left = 42, top = 2238, right = 344, bottom = 2308),
+        )
+        val p = ExtraRules.wechatGalleryTapUnclickablePill(nodes, 1080, 2400)
+        assertTrue("新版底部行必须能命中左下角胶囊", p != null)
+        assertEquals(193, p!!.x)
+        assertEquals(2273, p.y)
+    }
+
+    @Test
+    fun wechatGalleryTapUnclickablePillWithBoundLabel() {
+        // 新版某次 dump 里「查看原图 221K」作为一个不可点文字节点出现，
+        // 而胶囊本体没被读成可点控件：有同行结构锚点就可以兜底点。
+        val nodes = listOf(
+            node("", left = 0, top = 0, right = 1080, bottom = 2200, clickable = true),
+            node("", left = 700, top = 2234, right = 762, bottom = 2292, clickable = true),
+            node("", left = 812, top = 2234, right = 874, bottom = 2292, clickable = true),
+            node("", left = 924, top = 2234, right = 986, bottom = 2292, clickable = true),
+            node("查看原图 221K", left = 42, top = 2238, right = 344, bottom = 2308, clickable = false),
+        )
+        val p = ExtraRules.wechatGalleryTapUnclickablePill(nodes, 1080, 2400)
+        assertTrue(p != null)
+        assertEquals(193, p!!.x)
+        assertEquals(2273, p.y)
     }
 
     /** 发图选择页那颗「原图」复选框：真机 desc 形如「未选中,原图,复选框」，54×57。 */

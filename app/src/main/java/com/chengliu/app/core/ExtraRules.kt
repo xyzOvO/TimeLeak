@@ -86,8 +86,14 @@ object ExtraRules {
     // 真正的广告关闭走 SkipSources.sdkCloseHit / explicitAdClose 那条独立判据。
     private val COUNTDOWN_WORDS = listOf("跳过", "skip")
 
-    /** 微信「查看原图」按钮，允许后面跟 `（2.3MB）` 这类体积说明。 */
-    private val ORIGINAL_BTN = Regex("""^查看原图[\s（(]*[\d.]*\s*[KMGT]?B?[）)]?$""")
+    /**
+     * 微信「查看原图」按钮，允许：
+     *  - 旧版括号体积：`查看原图（2.3MB）`
+     *  - 新版空格裸体积：`查看原图 221K`（2026-12-22 微信新版，实测左下角胶囊）
+     * 前缀必须是「查看原图」且后面要么结束、要么跟空白/括号加体积单位，
+     * 所以「查看原图并下载」这类业务按钮依然进不来。
+     */
+    private val ORIGINAL_BTN = Regex("""^查看原图(?:$|[\s（(][\d.]*\s*[KMGT]?B?[）)]?)""")
 
     /**
      * 在整棵节点树里找唯一一个附加动作目标。
@@ -192,37 +198,79 @@ object ExtraRules {
         if (nodes.isEmpty() || screenW <= 0 || screenH <= 0) return null
         val fullW = screenW * 0.95f
         val fullH = screenH * 0.95f
-        val barTop = screenH * 0.94f
-        val barMaxH = (screenH * 0.08f).toInt().coerceAtLeast(1)
         var fullClickable = false
         var bottomButtons = 0
+        var hasOriginalText = false
+        var boundPill: Node? = null
         for (n in nodes) {
-            if (n.text.contains("查看原图") || n.desc.contains("查看原图")) return null
+            if (n.text.contains("查看原图") || n.desc.contains("查看原图")) {
+                // 树里出现完整「查看原图」文案 → 交给文字轮，兜底不出手（旧版语义不变）。
+                hasOriginalText = true
+                continue
+            }
             if (n.clickable && n.width >= fullW && n.height >= fullH) fullClickable = true
-            if (n.clickable && n.height in 1..barMaxH && n.bottom >= barTop) bottomButtons++
+            if (n.clickable && n.height in 1..240 && n.bottom >= (screenH * 0.90f).toInt() &&
+                n.width in 20..(screenW * 0.45f).toInt()
+            ) {
+                bottomButtons++
+                val cx = (n.left + n.right) / 2
+                val cy = (n.top + n.bottom) / 2
+                // 左下角、不带文字的可点小胶囊，就是自绘的「查看原图」本体。
+                if (cx < screenW * 0.45f && cy > screenH * 0.88f &&
+                    n.text.isEmpty() && n.desc.isEmpty() && boundPill == null
+                ) {
+                    boundPill = n
+                }
+            }
         }
-        if (!fullClickable || bottomButtons < 3) return null
-        // 盲点之前先确认「左下角真的有一个不带文字的小可点控件」——那才是被画在自绘视图里的
-        // 按钮本体：文字读不到，控件还在。没有它就不点：图片本来就是原图、或者布局变了的版本，
-        // 一律不出手（真机实测：没有这条守卫时，原图上也会点一下并弹「已查看原图」，提示会说谎）。
-        var pill: Node? = null
-        for (n in nodes) {
-            if (!n.clickable) continue
-            if (n.width >= fullW && n.height >= fullH) continue
-            if (n.text.isNotEmpty() || n.desc.isNotEmpty()) continue
-            if (n.height !in 1..barMaxH) continue
-            val cx = (n.left + n.right) / 2
-            val cy = (n.top + n.bottom) / 2
-            if (cx >= screenW * 0.45f || cy <= screenH * 0.88f) continue
-            pill = n
-            break
-        }
-        val target = pill ?: return null
+        if (hasOriginalText || !fullClickable || bottomButtons < 3 || boundPill == null) return null
+        // 先试旧版常量点，落在胶囊里就按它走；新版胶囊更高、常量点落在下方，退回胶囊中心。
         val x = (screenW * 0.11f).toInt()
         val y = (screenH * 0.965f).toInt()
-        if (x in target.left..target.right && y in target.top..target.bottom) return Point(x, y)
-        // 常量点没落在按钮上（不同机型、字号会偏），退回按钮自己的中心。
-        return Point((target.left + target.right) / 2, (target.top + target.bottom) / 2)
+        if (x in boundPill.left..boundPill.right && y in boundPill.top..boundPill.bottom) {
+            return Point(x, y)
+        }
+        return Point((boundPill.left + boundPill.right) / 2, (boundPill.top + boundPill.bottom) / 2)
+    }
+
+    /**
+     * 新版微信图片预览页兜底：树里能读到「查看原图 221K」文字节点，但胶囊本体没被标成
+     * clickable（或 bounds 为 0）。此时不能立刻放弃——先用同屏底部 ≥3 个可点小按钮 +
+     * 铺满屏的预览容器确认确实是图片预览页，再点左下胶囊位置。
+     *
+     * 返回左下胶囊的几何中心；没有结构签名就返回 null。
+     */
+    fun wechatGalleryTapUnclickablePill(
+        nodes: List<Node>, screenW: Int, screenH: Int,
+    ): Point? {
+        if (nodes.isEmpty() || screenW <= 0 || screenH <= 0) return null
+        val orig = "查看原图"
+        val fullW = screenW * 0.95f
+        // 新版微信预览容器只覆盖图片区域，并不铺到屏幕底部；按宽度 + 高度 >= 80% 屏高判定，
+        // 仍排除小卡片，但容纳新版底部控件行上方的那层预览容器。
+        val fullH = screenH * 0.80f
+        var fullClickable = false
+        var bottomButtons = 0
+        var pill: Node? = null
+        for (n in nodes) {
+            if (n.clickable && n.width >= fullW && n.height >= fullH) fullClickable = true
+            if (n.clickable && n.height in 1..240 && n.bottom >= (screenH * 0.90f).toInt() &&
+                n.width in 20..(screenW * 0.45f).toInt()
+            ) {
+                bottomButtons++
+                continue
+            }
+            if ((n.text.contains(orig) || n.desc.contains(orig)) &&
+                n.width > 0 && n.height > 0 && n.width < (screenW * 0.45f).toInt() &&
+                n.height in 1..240 && n.bottom >= (screenH * 0.90f).toInt()
+            ) {
+                val cx = (n.left + n.right) / 2
+                val cy = (n.top + n.bottom) / 2
+                if (cx < (screenW * 0.45f).toInt() && cy > (screenH * 0.88f).toInt()) pill = n
+            }
+        }
+        if (!fullClickable || bottomButtons < 3 || pill == null) return null
+        return Point((pill.left + pill.right) / 2, (pill.top + pill.bottom) / 2)
     }
 
     private fun matchOriginal(nodes: List<Node>, screenW: Int): Hit? {
